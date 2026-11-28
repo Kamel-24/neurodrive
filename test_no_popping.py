@@ -152,11 +152,11 @@ def main() -> None:
                 prev_speeds: dict[int, tuple[float, object]] = {}
                 for step in range(steps):
                     traffic_before = {
-                        id(c): (c.y, c.speed, c.get_rect().copy(), c.lane)
+                        id(c): (c, c.y, c.speed, c.get_rect().copy(), c.lane)
                         for c in sim.traffic.cars
                     }
                     obs_before = {
-                        id(o): (o.y, o.get_rect().copy(), o.lane)
+                        id(o): (o, o.y, o.get_rect().copy(), o.lane)
                         for o in sim.obstacle_manager.obstacles
                     }
 
@@ -164,9 +164,10 @@ def main() -> None:
                     info = sim.step(action)
                     player_speed = float(info["speed"])
 
-                    current_ids = {id(c) for c in sim.traffic.cars}
+                    current_by_id = {id(c): c for c in sim.traffic.cars}
                     for cid in list(prev_speeds.keys()):
-                        if cid not in current_ids:
+                        cur = current_by_id.get(cid)
+                        if cur is None or cur is not prev_speeds[cid][1]:
                             del prev_speeds[cid]
                     for c in sim.traffic.cars:
                         cid = id(c)
@@ -179,46 +180,57 @@ def main() -> None:
                                 )
                         prev_speeds[cid] = (c.speed, c)
                         if cid in traffic_before:
-                            y0, spd0, rect0, _lane = traffic_before[cid]
-                            expected_dy = (player_speed - spd0) * DT
-                            actual_dy = c.y - y0
-                            err = abs(actual_dy - expected_dy)
-                            if err > max_jump:
-                                max_jump = err
-                                max_jump_info = (level, name, seed, step, cid, err, expected_dy, actual_dy)
-                            if (visible(rect0) or visible(c.get_rect())) and err > 0.5:
-                                failures.append(
-                                    f"Traffic pop/jump: level={level} {name} seed={seed} step={step} "
-                                    f"err={err} expected_dy={expected_dy} actual_dy={actual_dy}"
-                                )
+                            prev_obj_t, y0, spd0, rect0, _lane = traffic_before[cid]
+                            if prev_obj_t is c:
+                                expected_dy = (player_speed - spd0) * DT
+                                actual_dy = c.y - y0
+                                err = abs(actual_dy - expected_dy)
+                                if err > max_jump:
+                                    max_jump = err
+                                    max_jump_info = (level, name, seed, step, cid, err, expected_dy, actual_dy,
+                                                     str(rect0), str(c.get_rect()), c.lane, c.vehicle_type,
+                                                     spd0, c.speed, visible(rect0), visible(c.get_rect()))
+                                if (visible(rect0) or visible(c.get_rect())) and err > 0.5:
+                                    failures.append(
+                                        f"Traffic pop/jump: level={level} {name} seed={seed} step={step} "
+                                        f"err={err} expected_dy={expected_dy} actual_dy={actual_dy} "
+                                        f"prev={rect0} curr={c.get_rect()} lane={c.lane} type={c.vehicle_type}"
+                                    )
 
                     for o in sim.obstacle_manager.obstacles:
                         oid = id(o)
                         if oid in obs_before:
-                            y0, rect0, _lane = obs_before[oid]
-                            expected_dy = player_speed * DT
-                            actual_dy = o.y - y0
-                            err = abs(actual_dy - expected_dy)
-                            if err > max_jump:
-                                max_jump = err
-                                max_jump_info = (level, name, seed, step, oid, err, expected_dy, actual_dy)
-                            if (visible(rect0) or visible(o.get_rect())) and err > 0.5:
-                                failures.append(
-                                    f"Obstacle pop/jump: level={level} {name} seed={seed} step={step} "
-                                    f"err={err} expected_dy={expected_dy} actual_dy={actual_dy}"
-                                )
+                            prev_obj_o, y0, rect0, _lane = obs_before[oid]
+                            if prev_obj_o is o:
+                                expected_dy = player_speed * DT
+                                actual_dy = o.y - y0
+                                err = abs(actual_dy - expected_dy)
+                                if err > max_jump:
+                                    max_jump = err
+                                    max_jump_info = (level, name, seed, step, oid, err, expected_dy, actual_dy,
+                                                     str(rect0), str(o.get_rect()), o.lane, o.obstacle_type,
+                                                     0.0, 0.0, visible(rect0), visible(o.get_rect()))
+                                if (visible(rect0) or visible(o.get_rect())) and err > 0.5:
+                                    failures.append(
+                                        f"Obstacle pop/jump: level={level} {name} seed={seed} step={step} "
+                                        f"err={err} expected_dy={expected_dy} actual_dy={actual_dy} "
+                                        f"prev={rect0} curr={o.get_rect()} lane={o.lane} type={o.obstacle_type}"
+                                    )
 
                     if sim.visible_safe_path_removals != 0:
                         failures.append(
                             f"Visible safe-path removals: level={level} {name} seed={seed} step={step} "
                             f"count={sim.visible_safe_path_removals}"
                         )
-                    after_ids = {id(c) for c in sim.traffic.cars} | {id(o) for o in sim.obstacle_manager.obstacles}
-                    for cid, (_y0, _s0, rect0, _l) in traffic_before.items():
-                        if cid not in after_ids and visible(rect0):
+                    after_traffic = {id(c): c for c in sim.traffic.cars}
+                    after_obs = {id(o): o for o in sim.obstacle_manager.obstacles}
+                    for cid, (prev_obj_t, _y0, _s0, rect0, _l) in traffic_before.items():
+                        cur = after_traffic.get(cid)
+                        if cur is not prev_obj_t and visible(rect0):
                             failures.append(f"Visible traffic disappeared: {level} {name} {seed} {step} {rect0}")
-                    for oid, (_y0, rect0, _l) in obs_before.items():
-                        if oid not in after_ids and visible(rect0):
+                    for oid, (prev_obj_o, _y0, rect0, _l) in obs_before.items():
+                        cur = after_obs.get(oid)
+                        if cur is not prev_obj_o and visible(rect0):
                             failures.append(f"Visible obstacle disappeared: {level} {name} {seed} {step} {rect0}")
 
                     rects = sim.get_all_obstacle_rects()
