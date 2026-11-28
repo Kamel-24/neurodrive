@@ -227,7 +227,37 @@ class ObstacleManager:
     def _try_spawn(self, other_rects: Sequence[pygame.Rect], traffic_cars: Sequence[object] = ()) -> bool:
         types = self._types
         cumulative = self._cumulative
-        external = list(other_rects)
+        external = other_rects
+
+        n = len(self.obstacles) + len(traffic_cars) + len(external)
+        lanes = np.empty(n, dtype=np.int32)
+        y0s = np.empty(n, dtype=np.float32)
+        ws = np.empty(n, dtype=np.float32)
+        hs = np.empty(n, dtype=np.float32)
+        vs = np.empty(n, dtype=np.float32)
+        i = 0
+        for ob in self.obstacles:
+            lanes[i] = ob.lane
+            y0s[i] = ob.y
+            ws[i] = ob.width
+            hs[i] = ob.height
+            vs[i] = 0.0
+            i += 1
+        for car in traffic_cars:
+            lanes[i] = car.lane
+            y0s[i] = car.y
+            ws[i] = car.width
+            hs[i] = car.height
+            vs[i] = car.speed
+            i += 1
+        for r in external:
+            lanes[i] = self.road.get_lane_from_x(r.centerx)
+            y0s[i] = float(r.centery)
+            ws[i] = float(r.width)
+            hs[i] = float(r.height)
+            vs[i] = 0.0
+            i += 1
+        existing_arrays = (lanes[:i], y0s[:i], ws[:i], hs[:i], vs[:i])
 
         for _ in range(SPAWN_MAX_ATTEMPTS):
             pick = float(self.rng.random())
@@ -237,21 +267,14 @@ class ObstacleManager:
             x = self.road.lane_center_x(lane)
             y = -height / 2.0 - OBSTACLE_SPAWN_MARGIN
 
-            existing_state: list[tuple[int, float, float, float, float, float]] = []
-            for ob in self.obstacles:
-                existing_state.append((ob.lane, ob.x, ob.y, float(ob.width), float(ob.height), 0.0))
-            for car in traffic_cars:
-                existing_state.append((car.lane, car.x, car.y, float(car.width), float(car.height), float(car.speed)))
-            for r in external:
-                existing_state.append((self.road.get_lane_from_x(r.centerx), float(r.centerx), float(r.centery), float(r.width), float(r.height), 0.0))
-
             candidate = (lane, float(x), y, float(width), float(height), 0.0)
             if not is_spawn_safe_predictive(
                 self.road,
                 candidate,
-                existing_state,
+                (),
                 self.level["min_spawn_gap"],
                 self.level["safe_band_height"],
+                existing_arrays=existing_arrays,
             ):
                 self.spawn_rejections += 1
                 continue

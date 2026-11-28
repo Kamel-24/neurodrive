@@ -85,6 +85,7 @@ def find_blocked_band(
     road: Road,
     rects: Sequence[pygame.Rect],
     band_height: float,
+    lanes: Sequence[int] | None = None,
 ) -> tuple[float, float, set[int]] | None:
     """Find a vertical band containing at least one object in every lane.
 
@@ -97,73 +98,56 @@ def find_blocked_band(
     """
     if not rects:
         return None
+    n = len(rects)
+    if lanes is None:
+        lanes_list = [road.get_lane_from_x(r.centerx) for r in rects]
+    else:
+        lanes_list = list(lanes)
     candidates: set[float] = set()
     for r in rects:
         candidates.add(float(r.top))
         candidates.add(float(r.bottom - band_height))
-        candidates.add(float(r.centery - band_height / 2.0))
+        candidates.add(float((r.top + r.bottom) / 2.0 - band_height / 2.0))
         candidates.add(float(r.top - band_height / 2.0))
         candidates.add(float(r.bottom - band_height / 2.0))
+    nlanes = road.num_lanes
     for band_top in candidates:
         band_bottom = band_top + band_height
         blocked: set[int] = set()
-        for other in rects:
+        for i in range(n):
+            other = rects[i]
             if other.bottom > band_top and other.top < band_bottom:
-                blocked.add(road.get_lane_from_x(other.centerx))
-                if len(blocked) >= road.num_lanes:
+                blocked.add(lanes_list[i])
+                if len(blocked) >= nlanes:
                     return band_top, band_bottom, blocked
     return None
 
 
 
-def _linear_interval(a0: float, slope: float, lo: float, hi: float, t_max: float) -> tuple[float, float] | None:
-    """Return [t0,t1] intersection with [0,t_max] where a0 + slope*t in (lo,hi)."""
-    # want lo < a0 + slope*t < hi
-    if abs(slope) < 1e-12:
-        if lo < a0 < hi:
-            return (0.0, t_max)
-        return None
-    # slope*t > lo-a0, slope*t < hi-a0
-    if slope > 0:
-        t0 = (lo - a0) / slope
-        t1 = (hi - a0) / slope
-    else:
-        t0 = (hi - a0) / slope
-        t1 = (lo - a0) / slope
-    t0 = max(0.0, t0)
-    t1 = min(t_max, t1)
-    if t1 - t0 > 1e-12:
-        return (t0, t1)
-    return None
-
-
-def _merge_intervals(intervals: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    if not intervals:
-        return []
-    intervals.sort()
-    merged = [intervals[0]]
-    for s, e in intervals[1:]:
-        ps, pe = merged[-1]
-        if s <= pe + 1e-12:
-            merged[-1] = (ps, max(pe, e))
-        else:
-            merged.append((s, e))
-    return merged
-
-
-def _intersect_intervals(a: list[tuple[float, float]], b: list[tuple[float, float]]) -> list[tuple[float, float]]:
-    i = j = 0
-    out: list[tuple[float, float]] = []
-    while i < len(a) and j < len(b):
-        s = max(a[i][0], b[j][0])
-        e = min(a[i][1], b[j][1])
-        if e - s > 1e-12:
-            out.append((s, e))
-        if a[i][1] < b[j][1]:
-            i += 1
-        else:
-            j += 1
-    return out
+def _existing_arrays(
+    existing: Sequence[tuple[int, float, float, float, float, float]],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    n = len(existing)
+    if n == 0:
+        return (
+            np.empty(0, dtype=np.int32),
+            np.empty(0, dtype=np.float32),
+            np.empty(0, dtype=np.float32),
+            np.empty(0, dtype=np.float32),
+            np.empty(0, dtype=np.float32),
+        )
+    lanes = np.empty(n, dtype=np.int32)
+    y0s = np.empty(n, dtype=np.float32)
+    ws = np.empty(n, dtype=np.float32)
+    hs = np.empty(n, dtype=np.float32)
+    vs = np.empty(n, dtype=np.float32)
+    for i, (lane, _x, y, w, h, v) in enumerate(existing):
+        lanes[i] = int(lane)
+        y0s[i] = float(y)
+        ws[i] = float(w)
+        hs[i] = float(h)
+        vs[i] = float(v)
+    return lanes, y0s, ws, hs, vs
 
 
 def is_spawn_safe_predictive(
@@ -173,130 +157,83 @@ def is_spawn_safe_predictive(
     min_gap: float,
     band_height: float,
     horizon_steps: int = SPAWN_HORIZON_STEPS,
+    existing_arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None,
 ) -> bool:
     """Predictive spawn safety check, independent of player speed.
 
     State tuples are (lane, x, y, width, height, world_speed).
     Obstacles use speed 0. Uses reference frame player_speed=0:
-    y(t) = y0 - world_speed * DT * t. Relative positions are player-speed independent.
-
-    Analytic: linear motion gives linear gap/coverage constraints; we check
-    interval intersections over [0, horizon_steps].
+    y(t) = y0 - world_speed * DT * t. Identical int-rect semantics to the
+    stepwise reference.
     """
-    t_max = float(horizon_steps)
-    cand_lane, _cx, cy0, _cw, ch, cv = candidate
-    cand_r = (ch + band_height) / 2.0 + 1.0
+    cand_lane = int(candidate[0])
+    cand_y0 = float(candidate[2])
+    cand_w = float(candidate[3])
+    cand_h = float(candidate[4])
+    cand_v = float(candidate[5])
 
-    # (1) same-lane gap for candidate
-    for lane, _x, y0, _w, h, v in existing:
-        if int(lane) != int(cand_lane):
-            continue
-        threshold = (ch + h) / 2.0 + min_gap + 1.0
-        d0 = cy0 - y0
-        slope = -(cv - v) * DT
-        bad = _linear_interval(d0, slope, -threshold, threshold, t_max)
-        if bad is not None:
-            trange = (int(math.floor(bad[0])) - 2, int(math.ceil(bad[1])) + 2)
-            r = is_spawn_safe_predictive_stepwise(
-                road, candidate, existing, min_gap, band_height, horizon_steps, t_range=trange
-            )
-            if not r:
-                return False
-            return is_spawn_safe_predictive_stepwise(
-                road, candidate, existing, min_gap, band_height, horizon_steps
-            )
+    if existing_arrays is None:
+        lanes_e, y0s_e, ws_e, hs_e, vs_e = _existing_arrays(existing)
+    else:
+        lanes_e, y0s_e, ws_e, hs_e, vs_e = existing_arrays
 
-    # (2) all lanes blocked in any band at any time
-    # Build per-lane coverage intervals as functions of time: |y(t)-C| < r => C in (y-r,y+r)
-    # We need exists t,C: for all lanes exists object covering C.
-    # Check event times where boundaries coincide across lanes.
-    objs: list[tuple[int, float, float, float]] = []
-    for lane, _x, y0, _w, h, v in existing:
-        objs.append((int(lane), float(y0), float(v), (h + band_height) / 2.0 + 1.0))
-    objs.append((int(cand_lane), float(cy0), float(cv), cand_r))
+    lanes = np.concatenate((np.array([cand_lane], dtype=np.int32), lanes_e))
+    y0s = np.concatenate((np.array([cand_y0], dtype=np.float32), y0s_e))
+    ws = np.concatenate((np.array([cand_w], dtype=np.float32), ws_e))
+    hs = np.concatenate((np.array([cand_h], dtype=np.float32), hs_e))
+    vs = np.concatenate((np.array([cand_v], dtype=np.float32), vs_e))
 
-    # Group by lane
-    lane_objs: list[list[tuple[float, float, float]]] = [[] for _ in range(road.num_lanes)]
-    for lane, y0, v, r in objs:
-        if 0 <= lane < road.num_lanes:
-            lane_objs[lane].append((y0, v, r))
-    if any(len(lo) == 0 for lo in lane_objs):
+    n = lanes.shape[0]
+    if n <= 1:
         return True
 
-    events: set[float] = {0.0, t_max}
-    # boundary crossing times between any two objects in different lanes
-    for la in range(road.num_lanes):
-        for lb in range(la + 1, road.num_lanes):
-            for y0a, va, ra in lane_objs[la]:
-                for y0b, vb, rb in lane_objs[lb]:
-                    # a_low = y0a-ra - va*DT*t, a_high = y0a+ra - va*DT*t
-                    # Find t where a_low==b_high, a_high==b_low, a_low==b_low, a_high==b_high
-                    # general: (y0a+sa*ra) - va*DT*t = (y0b+sb*rb) - vb*DT*t
-                    # t = ((y0a+sa*ra) - (y0b+sb*rb)) / ((va-vb)*DT)
-                    denom = (va - vb) * DT
-                    for sa in (-1.0, 1.0):
-                        for sb in (-1.0, 1.0):
-                            if abs(denom) < 1e-12:
-                                continue
-                            t = ((y0a + sa * ra) - (y0b + sb * rb)) / denom
-                            if -1e-9 <= t <= t_max + 1e-9:
-                                events.add(min(t_max, max(0.0, t)))
-    ev = sorted(events)
-    # check midpoints
-    for i in range(len(ev) - 1):
-        t0, t1 = ev[i], ev[i + 1]
-        if t1 - t0 <= 1e-12:
-            continue
-        t = (t0 + t1) / 2.0
-        lane_intervals: list[list[tuple[float, float]]] = []
-        for lo in lane_objs:
-            ivs: list[tuple[float, float]] = []
-            for y0, v, r in lo:
-                yc = y0 - v * DT * t
-                ivs.append((yc - r, yc + r))
-            lane_intervals.append(_merge_intervals(ivs))
-        inter = lane_intervals[0]
-        for li in lane_intervals[1:]:
-            inter = _intersect_intervals(inter, li)
-            if not inter:
-                break
-        if inter:
-            trange = (int(math.floor(t0)) - 2, int(math.ceil(t1)) + 2)
-            r = is_spawn_safe_predictive_stepwise(
-                road, candidate, existing, min_gap, band_height, horizon_steps, t_range=trange
-            )
-            if not r:
-                return False
-            return is_spawn_safe_predictive_stepwise(
-                road, candidate, existing, min_gap, band_height, horizon_steps
-            )
-    # also check exact event times with small epsilon
-    for t in ev:
-        for eps in (0.0, 1e-9):
-            tt = min(t_max, max(0.0, t + eps))
-            lane_intervals = []
-            for lo in lane_objs:
-                ivs = []
-                for y0, v, r in lo:
-                    yc = y0 - v * DT * tt
-                    ivs.append((yc - r, yc + r))
-                lane_intervals.append(_merge_intervals(ivs))
-            inter = lane_intervals[0]
-            for li in lane_intervals[1:]:
-                inter = _intersect_intervals(inter, li)
-                if not inter:
-                    break
-            if inter:
-                trange = (int(math.floor(t)) - 2, int(math.ceil(t)) + 2)
-                r = is_spawn_safe_predictive_stepwise(
-                    road, candidate, existing, min_gap, band_height, horizon_steps, t_range=trange
-                )
-                if not r:
-                    return False
-                return is_spawn_safe_predictive_stepwise(
-                    road, candidate, existing, min_gap, band_height, horizon_steps
-                )
-    return True
+    ts = np.arange(horizon_steps + 1, dtype=np.float32)
+    # (T,n)
+    yc = y0s[None, :] - vs[None, :] * np.float32(DT) * ts[:, None]
+    top = np.floor(yc - hs[None, :] / 2.0).astype(np.int32)
+    bottom = top + hs.astype(np.int32)[None, :]
+
+    # (1) same-lane gap for candidate index 0
+    same = lanes == cand_lane
+    same[0] = False
+    if np.any(same):
+        ctop = top[:, 0:1]
+        cbottom = bottom[:, 0:1]
+        otop = top[:, same]
+        obottom = bottom[:, same]
+        gap = np.maximum(otop - cbottom, ctop - obottom)
+        if np.any(gap < int(min_gap)):
+            return False
+
+    # (2) all lanes blocked in any band
+    nlanes = road.num_lanes
+    centery = (top.astype(np.float32) + bottom.astype(np.float32)) * np.float32(0.5)
+    bh2 = np.float32(band_height * 0.5)
+    bh = np.float32(band_height)
+    cand_bt = np.stack(
+        [
+            centery - bh2,
+            top.astype(np.float32) - bh2,
+            bottom.astype(np.float32) - bh2,
+            top.astype(np.float32),
+            bottom.astype(np.float32) - bh,
+        ],
+        axis=2,
+    )  # (T,n,5)
+    cand_bb = cand_bt + bh
+    bt = cand_bt.reshape(cand_bt.shape[0], -1, 1)
+    bb = cand_bb.reshape(cand_bb.shape[0], -1, 1)
+    tops = top[:, None, :]
+    bottoms = bottom[:, None, :]
+    intersects = (bottoms > bt) & (tops < bb)  # (T,B,n)
+
+    covered_all = np.ones(intersects.shape[:2], dtype=bool)
+    for ln in range(nlanes):
+        lm = (lanes == ln)[None, None, :]
+        covered_all &= np.any(intersects & lm, axis=2)
+        if not np.any(covered_all):
+            return True
+    return not np.any(covered_all)
 
 
 def is_spawn_safe_predictive_stepwise(
@@ -507,8 +444,9 @@ class TrafficManager:
         dt: float,
         player_speed: float,
         other_rects: Sequence[pygame.Rect] = (),
+        other_obstacles: Sequence[object] = (),
     ) -> None:
-        """Move traffic, apply following, remove off-screen cars, and spawn."""
+        """Move traffic, remove off-screen cars, and spawn."""
         if not self.enabled:
             return
 
@@ -519,7 +457,7 @@ class TrafficManager:
         if len(self.cars) < int(self.settings["max_cars"]):
             self._spawn_timer -= 1
             if self._spawn_timer <= 0:
-                if self._try_spawn(other_rects, player_speed):
+                if self._try_spawn(other_rects, player_speed, other_obstacles=other_obstacles):
                     low, high = self.settings["spawn_interval_steps"]
                     self._spawn_timer = int(self.rng.integers(low, high + 1))
                 else:
@@ -561,15 +499,44 @@ class TrafficManager:
         self,
         other_rects: Sequence[pygame.Rect],
         player_speed: float,
+        other_obstacles: Sequence[object] = (),
     ) -> bool:
-        external = list(other_rects)
         speed_low, speed_high = self.settings["speed_range"]
         if player_speed > TRAFFIC_MIN_APPROACH_SPEED:
             approach_ceiling = player_speed - TRAFFIC_MIN_APPROACH_SPEED
             if approach_ceiling > speed_low:
                 speed_high = min(speed_high, approach_ceiling)
-            # If the player is crawling, keep normal world speeds so traffic can
-            # still spawn; those cars will move down-screen naturally.
+
+        # Build existing state once per spawn call.
+        n = len(self.cars) + len(other_obstacles) + len(other_rects)
+        lanes = np.empty(n, dtype=np.int32)
+        y0s = np.empty(n, dtype=np.float32)
+        ws = np.empty(n, dtype=np.float32)
+        hs = np.empty(n, dtype=np.float32)
+        vs = np.empty(n, dtype=np.float32)
+        i = 0
+        for car in self.cars:
+            lanes[i] = car.lane
+            y0s[i] = car.y
+            ws[i] = car.width
+            hs[i] = car.height
+            vs[i] = car.speed
+            i += 1
+        for ob in other_obstacles:
+            lanes[i] = ob.lane
+            y0s[i] = ob.y
+            ws[i] = ob.width
+            hs[i] = ob.height
+            vs[i] = 0.0
+            i += 1
+        for r in other_rects:
+            lanes[i] = self.road.get_lane_from_x(r.centerx)
+            y0s[i] = float(r.centery)
+            ws[i] = float(r.width)
+            hs[i] = float(r.height)
+            vs[i] = 0.0
+            i += 1
+        existing_arrays = (lanes[:i], y0s[:i], ws[:i], hs[:i], vs[:i])
 
         for _ in range(SPAWN_MAX_ATTEMPTS):
             lane = int(self.rng.integers(0, self.road.num_lanes))
@@ -582,18 +549,14 @@ class TrafficManager:
 
             x = self.road.lane_center_x(lane)
             y = -height / 2.0 - TRAFFIC_SPAWN_MARGIN
-            existing_state: list[tuple[int, float, float, float, float, float]] = []
-            for car in self.cars:
-                existing_state.append((car.lane, car.x, car.y, float(car.width), float(car.height), car.speed))
-            for r in external:
-                existing_state.append((self.road.get_lane_from_x(r.centerx), float(r.centerx), float(r.centery), float(r.width), float(r.height), 0.0))
             candidate = (lane, float(x), y, float(width), float(height), float(speed))
             if not is_spawn_safe_predictive(
                 self.road,
                 candidate,
-                existing_state,
+                (),
                 self.level["min_spawn_gap"],
                 self.level["safe_band_height"],
+                existing_arrays=existing_arrays,
             ):
                 self.spawn_rejections += 1
                 continue

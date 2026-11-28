@@ -176,12 +176,13 @@ class Simulation:
         self.traffic.update(
             DT,
             self.car.speed,
-            self.obstacle_manager.get_rects() + self.obstacles,
+            self.obstacles,
+            other_obstacles=self.obstacle_manager.obstacles,
         )
         self.obstacle_manager.update(
             DT,
             self.car.speed,
-            self.traffic.get_rects() + self.obstacles,
+            self.obstacles,
             traffic_cars=self.traffic.cars,
         )
         self.traffic_light.update(DT, self.car.speed, player_front_y)
@@ -232,9 +233,16 @@ class Simulation:
         objects whose rect is completely above the visible screen.
         """
         for _ in range(SAFE_PATH_MAX_REMOVALS):
-            rects = self.get_all_obstacle_rects()
+            rects = []
+            lanes = []
+            for car in self.traffic.cars:
+                rects.append(car.get_rect())
+                lanes.append(car.lane)
+            for ob in self.obstacle_manager.obstacles:
+                rects.append(ob.get_rect())
+                lanes.append(ob.lane)
             band = find_blocked_band(
-                self.road, rects, self.level["safe_band_height"]
+                self.road, rects, self.level["safe_band_height"], lanes=lanes
             )
             if band is None:
                 return

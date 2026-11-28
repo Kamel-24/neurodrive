@@ -66,32 +66,51 @@ def test_predictive_identical() -> None:
     rng = random.Random(0)
     mismatches = 0
     t0 = time.perf_counter()
-    for i in range(3000):
-        n_existing = rng.randint(0, 6)
-        existing = []
-        for _ in range(n_existing):
-            lane = rng.randrange(3)
-            is_truck = rng.random() < 0.2
-            w = TRUCK_WIDTH if is_truck else TRAFFIC_CAR_WIDTH
-            h = TRUCK_HEIGHT if is_truck else TRAFFIC_CAR_HEIGHT
-            x = road.lane_center_x(lane)
-            y = rng.uniform(-300, 900)
-            v = rng.uniform(0, 220)
-            existing.append((lane, float(x), float(y), float(w), float(h), float(v)))
-        lane = rng.randrange(3)
-        is_truck = rng.random() < 0.2
-        w = TRUCK_WIDTH if is_truck else TRAFFIC_CAR_WIDTH
-        h = TRUCK_HEIGHT if is_truck else TRAFFIC_CAR_HEIGHT
-        x = road.lane_center_x(lane)
-        y = -h / 2.0 - 140.0
-        v = rng.uniform(40, 220)
-        cand = (lane, float(x), float(y), float(w), float(h), float(v))
-        min_gap = rng.choice([180.0, 200.0, 220.0])
-        band_h = rng.choice([180.0, 200.0, 220.0])
+
+    def check(cand, existing, min_gap, band_h):
+        nonlocal mismatches
         a = is_spawn_safe_predictive(road, cand, existing, min_gap, band_h)
         b = is_spawn_safe_predictive_stepwise(road, cand, existing, min_gap, band_h)
         if a != b:
             mismatches += 1
+
+    # Edge cases
+    for v in [0.0, 50.0, 100.0, 150.0]:
+        for cv in [0.0, 50.0, 100.0, 100.0001, 150.0]:
+            check((1, 480.0, -190.0, 58.0, 100.0, cv), [(1, 480.0, 100.0, 58.0, 100.0, v)], 180.0, 180.0)
+            check((1, 480.0, -190.0, 58.0, 100.0, cv), [(1, 480.0, 100.0, 58.0, 100.0, v)], 220.0, 220.0)
+    # exact/near gap, obstacles speed 0, trucks
+    check((1, 480.0, -190.0, 58.0, 100.0, 80.0), [(1, 480.0, 90.0, 58.0, 100.0, 80.0)], 180.0, 180.0)
+    check((1, 480.0, -190.0, 72.0, 156.0, 60.0), [(1, 480.0, 120.0, 64.0, 64.0, 0.0)], 200.0, 200.0)
+
+    for _ in range(20000):
+        n_existing = rng.randint(0, 8)
+        existing = []
+        for _ in range(n_existing):
+            lane = rng.randrange(3)
+            if rng.random() < 0.35:
+                w, h = rng.choice([(64.0, 64.0), (48.0, 48.0), (58.0, 100.0)])
+                v = 0.0
+            else:
+                is_truck = rng.random() < 0.25
+                w = TRUCK_WIDTH if is_truck else TRAFFIC_CAR_WIDTH
+                h = TRUCK_HEIGHT if is_truck else TRAFFIC_CAR_HEIGHT
+                v = rng.choice([0.0, rng.uniform(0, 220), 100.0, 99.9999])
+            x = road.lane_center_x(lane)
+            y = rng.uniform(-400, 1200)
+            existing.append((lane, float(x), float(y), float(w), float(h), float(v)))
+        lane = rng.randrange(3)
+        is_truck = rng.random() < 0.25
+        w = TRUCK_WIDTH if is_truck else TRAFFIC_CAR_WIDTH
+        h = TRUCK_HEIGHT if is_truck else TRAFFIC_CAR_HEIGHT
+        x = road.lane_center_x(lane)
+        y = -h / 2.0 - 140.0
+        v = rng.choice([0.0, rng.uniform(0, 220), 100.0, 100.0001])
+        cand = (lane, float(x), float(y), float(w), float(h), float(v))
+        min_gap = rng.choice([160.0, 180.0, 200.0, 220.0])
+        band_h = rng.choice([160.0, 180.0, 200.0, 220.0])
+        check(cand, existing, min_gap, band_h)
+
     elapsed = time.perf_counter() - t0
     print(f"predictive_identical: mismatches={mismatches} elapsed={elapsed:.2f}s")
     assert mismatches == 0
