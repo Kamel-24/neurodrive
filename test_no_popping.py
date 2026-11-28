@@ -55,7 +55,9 @@ def parse_args() -> argparse.Namespace:
     p.add_argument("--quick", action="store_true")
     p.add_argument("--full", action="store_true")
     p.add_argument("--steps", type=int, default=None)
-    p.add_argument("--seeds", type=int, default=None)
+    p.add_argument("--seeds", type=int, default=None, help="Number of seeds (0..N-1)")
+    p.add_argument("--seed", type=int, action="append", dest="seed_list", default=None,
+                   help="Specific seed value (repeatable)")
     p.add_argument("--levels", nargs="+", default=["medium", "hard"])
     p.add_argument("--policies", nargs="+", default=list(POLICIES.keys()))
     return p.parse_args()
@@ -120,11 +122,12 @@ def main() -> None:
     args = parse_args()
     if args.full:
         steps = args.steps or 20000
-        seeds = args.seeds or 5
+        seed_count = args.seeds or 5
     else:
         # quick default
         steps = args.steps or 3000
-        seeds = args.seeds or 2
+        seed_count = args.seeds or 2
+    seeds = args.seed_list if args.seed_list else list(range(seed_count))
     levels = args.levels
     policies = args.policies
 
@@ -135,12 +138,13 @@ def main() -> None:
     max_jump_info = None
     total_spawn_rejections = 0
     total_guard_fires = 0
+    failures: list[str] = []
     tol = 1e-3
 
     for level in levels:
         for name in policies:
             cls = POLICIES[name]
-            for seed in range(seeds):
+            for seed in seeds:
                 case_t0 = time.perf_counter()
                 sim = Simulation(render_mode=None, seed=seed, level=level)
                 info = sim.reset(seed=seed)
@@ -168,8 +172,8 @@ def main() -> None:
                         cid = id(c)
                         if cid in prev_speeds:
                             prev_spd, prev_obj = prev_speeds[cid]
-                            if prev_obj is c:
-                                assert abs(c.speed - prev_spd) <= tol, (
+                            if prev_obj is c and abs(c.speed - prev_spd) > tol:
+                                failures.append(
                                     f"Traffic speed changed: level={level} {name} seed={seed} step={step} "
                                     f"before={prev_spd} after={c.speed}"
                                 )
@@ -182,8 +186,8 @@ def main() -> None:
                             if err > max_jump:
                                 max_jump = err
                                 max_jump_info = (level, name, seed, step, cid, err, expected_dy, actual_dy)
-                            if visible(rect0) or visible(c.get_rect()):
-                                assert err <= 0.5, (
+                            if (visible(rect0) or visible(c.get_rect())) and err > 0.5:
+                                failures.append(
                                     f"Traffic pop/jump: level={level} {name} seed={seed} step={step} "
                                     f"err={err} expected_dy={expected_dy} actual_dy={actual_dy}"
                                 )
@@ -198,26 +202,31 @@ def main() -> None:
                             if err > max_jump:
                                 max_jump = err
                                 max_jump_info = (level, name, seed, step, oid, err, expected_dy, actual_dy)
-                            if visible(rect0) or visible(o.get_rect()):
-                                assert err <= 0.5, (
+                            if (visible(rect0) or visible(o.get_rect())) and err > 0.5:
+                                failures.append(
                                     f"Obstacle pop/jump: level={level} {name} seed={seed} step={step} "
                                     f"err={err} expected_dy={expected_dy} actual_dy={actual_dy}"
                                 )
 
-                    assert sim.visible_safe_path_removals == 0
+                    if sim.visible_safe_path_removals != 0:
+                        failures.append(
+                            f"Visible safe-path removals: level={level} {name} seed={seed} step={step} "
+                            f"count={sim.visible_safe_path_removals}"
+                        )
                     after_ids = {id(c) for c in sim.traffic.cars} | {id(o) for o in sim.obstacle_manager.obstacles}
                     for cid, (_y0, _s0, rect0, _l) in traffic_before.items():
-                        if cid not in after_ids:
-                            assert not visible(rect0), f"Visible traffic disappeared: {level} {name} {seed} {step} {rect0}"
+                        if cid not in after_ids and visible(rect0):
+                            failures.append(f"Visible traffic disappeared: {level} {name} {seed} {step} {rect0}")
                     for oid, (_y0, rect0, _l) in obs_before.items():
-                        if oid not in after_ids:
-                            assert not visible(rect0), f"Visible obstacle disappeared: {level} {name} {seed} {step} {rect0}"
+                        if oid not in after_ids and visible(rect0):
+                            failures.append(f"Visible obstacle disappeared: {level} {name} {seed} {step} {rect0}")
 
                     rects = sim.get_all_obstacle_rects()
                     band = find_blocked_band(sim.road, rects, sim.level["safe_band_height"])
-                    assert band is None, (
-                        f"Blocked band: level={level} {name} seed={seed} step={step} band={band}"
-                    )
+                    if band is not None:
+                        failures.append(
+                            f"Blocked band: level={level} {name} seed={seed} step={step} band={band}"
+                        )
 
                     if info["done"]:
                         total_spawn_rejections += sim.traffic.spawn_rejections + sim.obstacle_manager.spawn_rejections
@@ -235,6 +244,11 @@ def main() -> None:
     print(f"total_spawn_rejections={total_spawn_rejections}")
     print(f"total_guard_fires={total_guard_fires}")
     print(f"total_elapsed={time.perf_counter()-t_test:.2f}s")
+    if failures:
+        print(f"FAILURES={len(failures)}")
+        for f in failures:
+            print(f"FAIL: {f}")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

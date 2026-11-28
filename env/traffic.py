@@ -193,7 +193,10 @@ def is_spawn_safe_predictive(
     top = np.floor(yc - hs[None, :] / 2.0).astype(np.int32)
     bottom = top + hs.astype(np.int32)[None, :]
 
-    # (1) same-lane gap for candidate index 0
+    # (1) same-lane gap for candidate index 0.
+    # Conservative 1px margin compensates for int-rect floor rounding when
+    # mapping from the player-speed-independent reference frame back to
+    # screen coordinates (player_speed * DT * t may be non-integer).
     same = lanes == cand_lane
     same[0] = False
     if np.any(same):
@@ -202,7 +205,7 @@ def is_spawn_safe_predictive(
         otop = top[:, same]
         obottom = bottom[:, same]
         gap = np.maximum(otop - cbottom, ctop - obottom)
-        if np.any(gap < int(min_gap)):
+        if np.any(gap < int(min_gap) + 1):
             return False
 
     # (2) all lanes blocked in any band
@@ -225,7 +228,8 @@ def is_spawn_safe_predictive(
     bb = cand_bb.reshape(cand_bb.shape[0], -1, 1)
     tops = top[:, None, :]
     bottoms = bottom[:, None, :]
-    intersects = (bottoms > bt) & (tops < bb)  # (T,B,n)
+    # Conservative 1px margin for floor-shift invariance (see gap check above).
+    intersects = (bottoms > (bt - 1)) & (tops < (bb + 1))  # (T,B,n)
 
     covered_all = np.ones(intersects.shape[:2], dtype=bool)
     for ln in range(nlanes):
@@ -290,7 +294,7 @@ def is_spawn_safe_predictive_stepwise(
         cand_top = top[:, 0:1]
         cand_bottom = bottom[:, 0:1]
         gap = np.maximum(top[:, same] - cand_bottom, cand_top - bottom[:, same])
-        if np.any(gap < int(min_gap)):
+        if np.any(gap < int(min_gap) + 1):
             return False
 
     # blocked band check: vectorized
@@ -311,7 +315,7 @@ def is_spawn_safe_predictive_stepwise(
     bb = cand_bb.reshape(cand_bb.shape[0], -1, 1)
     tops = top[:, None, :]
     bottoms = bottom[:, None, :]
-    intersects = (bottoms > bt) & (tops < bb)  # (T,B,n)
+    intersects = (bottoms > (bt - 1)) & (tops < (bb + 1))  # (T,B,n)
     # lane coverage per band
     lane_masks = [(la == ln)[None, None, :] for ln in range(nlanes)]
     covered_all = np.ones(intersects.shape[:2], dtype=bool)
