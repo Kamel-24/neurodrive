@@ -1,10 +1,10 @@
-"""Headless throughput benchmark for NeuroDrive Part 1.
+"""Headless throughput benchmark for NeuroDrive.
 
 Run from the project root:
-    python benchmark_headless.py --steps 100000
+    python benchmark_headless.py --steps 100000 --level easy
 
 No window or display is created. The reported steps/sec includes physics,
-collision checks, and episode resets when a terminal state is reached.
+traffic, obstacles, traffic light, collision checks, and episode resets.
 """
 
 from __future__ import annotations
@@ -21,7 +21,7 @@ os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
 import numpy as np
 import pygame
 
-from env.config import NUM_ACTIONS
+from env.config import DEFAULT_LEVEL, LEVEL_NAMES, NUM_ACTIONS
 from env.game_core import Simulation
 
 
@@ -39,6 +39,12 @@ def parse_args() -> argparse.Namespace:
         default=42,
         help="numpy Generator seed (default: 42)",
     )
+    parser.add_argument(
+        "--level",
+        choices=LEVEL_NAMES,
+        default=DEFAULT_LEVEL,
+        help="level to benchmark (default: easy)",
+    )
     return parser.parse_args()
 
 
@@ -47,7 +53,7 @@ def main() -> None:
     if args.steps <= 0:
         raise SystemExit("--steps must be positive")
 
-    sim = Simulation(render_mode=None, seed=args.seed)
+    sim = Simulation(render_mode=None, seed=args.seed, level=args.level)
     rng = np.random.default_rng(args.seed)
     sim.reset(seed=args.seed)
 
@@ -62,10 +68,12 @@ def main() -> None:
     elapsed = time.perf_counter() - start
 
     steps_per_second = args.steps / elapsed if elapsed > 0 else float("inf")
+    print(f"Level:                {sim.level['name']}")
     print(f"Render mode:          {sim.render_mode}")
     print(f"Display initialized:  {pygame.display.get_init()}")
     print(f"Steps:                {args.steps:,}")
     print(f"Episode resets:       {resets:,}")
+    print(f"Safe-path removals:   {sim.safe_path_removals:,}")
     print(f"Elapsed:              {elapsed:.3f} s")
     print(f"Steps/sec:            {steps_per_second:,.0f}")
 

@@ -1,18 +1,22 @@
-"""Manual keyboard driving for NeuroDrive Part 1.
+"""Manual keyboard driving for NeuroDrive.
 
 Controls:
     Left / Right arrows : change lane
     Up arrow            : accelerate
     Down arrow          : brake
+    1 / 2 / 3           : switch level and restart
     R                   : restart
     Esc                 : quit
 """
 
 from __future__ import annotations
 
+import argparse
+
 import pygame
 
 from env.config import (
+    DEFAULT_LEVEL,
     DT,
     FPS,
     HUD_BACKGROUND,
@@ -26,11 +30,12 @@ from env.config import (
     HUD_PANEL_WIDTH,
     HUD_TEXT_COLOR,
     HUD_WARNING_COLOR,
+    LEVEL_NAMES,
+    LIGHT_GREEN_COLOR,
+    LIGHT_RED_COLOR,
+    LIGHT_YELLOW_COLOR,
     MAX_FRAME_TIME,
     MAX_STEPS_PER_FRAME,
-    OBSTACLE_HEIGHT,
-    OBSTACLE_WIDTH,
-    PLAYER_Y,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
     SPEED_ACCELERATE,
@@ -39,28 +44,9 @@ from env.config import (
     STEER_LEFT,
     STEER_RIGHT,
     STEER_STAY,
+    VIOLATION_MESSAGE_STEPS,
 )
 from env.game_core import Simulation
-from env.road import Road
-
-
-def _temporary_obstacles(road: Road) -> list[pygame.Rect]:
-    """TEMPORARY Part 1 test boxes. Delete when Part 2 obstacles land.
-
-    These are static screen-space rectangles (not scrolling traffic). Start in
-    the middle lane and steer left or right to test collision detection.
-    """
-    specs: tuple[tuple[int, int], ...] = (
-        (0, 360),
-        (2, round(PLAYER_Y) - 10),
-        (0, round(PLAYER_Y) + 40),
-    )
-    obstacles: list[pygame.Rect] = []
-    for lane, center_y in specs:
-        rect = pygame.Rect(0, 0, OBSTACLE_WIDTH, OBSTACLE_HEIGHT)
-        rect.center = (round(road.lane_center_x(lane)), center_y)
-        obstacles.append(rect)
-    return obstacles
 
 
 def _draw_text(
@@ -85,8 +71,10 @@ def _draw_hud(
     sim: Simulation,
     font: pygame.font.Font,
     large_font: pygame.font.Font,
+    violation_timer: int,
 ) -> None:
-    panel_height = HUD_PANEL_PADDING * 2 + HUD_LINE_HEIGHT * 3
+    line_count = 5
+    panel_height = HUD_PANEL_PADDING * 2 + HUD_LINE_HEIGHT * line_count
     panel = pygame.Rect(HUD_MARGIN, HUD_MARGIN, HUD_PANEL_WIDTH, panel_height)
     pygame.draw.rect(surface, HUD_BACKGROUND, panel)
     pygame.draw.rect(surface, HUD_BORDER, panel, width=HUD_PANEL_BORDER_WIDTH)
@@ -117,14 +105,45 @@ def _draw_hud(
         HUD_TEXT_COLOR,
         (x, y + HUD_LINE_HEIGHT * 2),
     )
+    _draw_text(
+        surface,
+        f"Level: {sim.level['name']} (1/2/3)",
+        font,
+        HUD_TEXT_COLOR,
+        (x, y + HUD_LINE_HEIGHT * 3),
+    )
+
+    light = sim.traffic_light.light
+    light_color = {
+        "green": LIGHT_GREEN_COLOR,
+        "yellow": LIGHT_YELLOW_COLOR,
+        "red": LIGHT_RED_COLOR,
+    }.get(light, HUD_TEXT_COLOR)
+    _draw_text(
+        surface,
+        f"Light: {light}",
+        font,
+        light_color,
+        (x, y + HUD_LINE_HEIGHT * 4),
+    )
 
     _draw_text(
         surface,
-        "Arrows: drive   R: restart   Esc: quit",
+        "1/2/3: level   R: restart   Esc: quit",
         font,
         HUD_TEXT_COLOR,
         (HUD_MARGIN, SCREEN_HEIGHT - HUD_MARGIN - HUD_LINE_HEIGHT),
     )
+
+    if violation_timer > 0:
+        _draw_text(
+            surface,
+            "RED LIGHT VIOLATION",
+            large_font,
+            HUD_WARNING_COLOR,
+            (SCREEN_WIDTH // 2, SCREEN_HEIGHT // 2 - HUD_LINE_HEIGHT * 4),
+            center=True,
+        )
 
     if sim.collision or sim.off_road:
         if sim.collision and sim.off_road:
@@ -151,18 +170,45 @@ def _draw_hud(
         )
 
 
+def parse_args() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(description="NeuroDrive manual driving")
+    parser.add_argument(
+        "--level",
+        choices=LEVEL_NAMES,
+        default=DEFAULT_LEVEL,
+        help="starting level (default: easy)",
+    )
+    parser.add_argument(
+        "--seed",
+        type=int,
+        default=0,
+        help="random seed (default: 0)",
+    )
+    return parser.parse_args()
+
+
 def main() -> None:
     """Run the manual driving loop."""
-    sim = Simulation(render_mode="human", seed=0)
-    sim.set_obstacles(_temporary_obstacles(sim.road))
+    args = parse_args()
+    sim = Simulation(
+        render_mode="human",
+        seed=args.seed,
+        level=args.level,
+    )
     assert sim.screen is not None
 
     clock = pygame.time.Clock()
     font = pygame.font.Font(None, HUD_FONT_SIZE)
     large_font = pygame.font.Font(None, HUD_LARGE_FONT_SIZE)
 
+    level_keys = {
+        pygame.K_1: "easy",
+        pygame.K_2: "medium",
+        pygame.K_3: "hard",
+    }
     accumulator = 0.0
     pending_steer = STEER_STAY
+    violation_timer = 0
     running = True
 
     try:
@@ -176,9 +222,15 @@ def main() -> None:
                     if event.key == pygame.K_ESCAPE:
                         running = False
                     elif event.key == pygame.K_r:
-                        sim.reset(seed=0)
+                        sim.reset(seed=args.seed)
                         accumulator = 0.0
                         pending_steer = STEER_STAY
+                        violation_timer = 0
+                    elif event.key in level_keys:
+                        sim.set_level(level_keys[event.key])
+                        accumulator = 0.0
+                        pending_steer = STEER_STAY
+                        violation_timer = 0
                     elif event.key == pygame.K_LEFT:
                         pending_steer = STEER_LEFT
                     elif event.key == pygame.K_RIGHT:
@@ -197,15 +249,19 @@ def main() -> None:
             while accumulator >= DT and steps < MAX_STEPS_PER_FRAME:
                 steer = pending_steer
                 pending_steer = STEER_STAY
-                sim.step((steer, speed_cmd))
+                info = sim.step((steer, speed_cmd))
                 accumulator -= DT
                 steps += 1
+                if info["red_violation"]:
+                    violation_timer = VIOLATION_MESSAGE_STEPS
+                elif violation_timer > 0:
+                    violation_timer -= 1
                 if sim.done:
                     accumulator = 0.0
                     break
 
             sim.draw(sim.screen)
-            _draw_hud(sim.screen, sim, font, large_font)
+            _draw_hud(sim.screen, sim, font, large_font, violation_timer)
             pygame.display.flip()
     finally:
         sim.close()

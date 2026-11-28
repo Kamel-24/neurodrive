@@ -1,9 +1,8 @@
 """Fixed-timestep simulation core for NeuroDrive.
 
-``Simulation`` owns a Road and a Car, advances exactly one fixed timestep per
-``step`` call, and can run with or without a window. Part 3's Gymnasium
-``DrivingEnv`` can wrap this class directly; Part 2 can add traffic/obstacle
-managers and feed their rects into ``set_obstacles`` / ``step``.
+``Simulation`` owns the Road, player Car, traffic, obstacles, and traffic
+light. It advances exactly one fixed timestep per ``step`` call and can run
+with or without a window. Part 3 can wrap this class directly.
 """
 
 from __future__ import annotations
@@ -17,16 +16,23 @@ import pygame
 
 from .car import Car, check_collision, decode_action
 from .config import (
+    DEFAULT_LEVEL,
     DT,
     OBSTACLE_BORDER_COLOR,
     OBSTACLE_BORDER_WIDTH,
     OBSTACLE_COLOR,
+    SAFE_PATH_MAX_REMOVALS,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
+    LevelConfig,
+    get_level_config,
 )
+from .obstacles import ObstacleManager
 from .road import Road
+from .traffic import TrafficManager, find_blocked_band
+from .traffic_light import TrafficLight
 
-Info = dict[str, float | int | bool]
+Info = dict[str, float | int | bool | str]
 ActionInput = int | tuple[int, int] | list[int]
 
 
@@ -37,7 +43,8 @@ class Simulation:
         render_mode: ``None`` for headless simulation, ``"human"`` to create a
             pygame window and allow ``render()``.
         seed: Optional seed for the internal numpy Generator.
-        obstacles: Initial screen-space obstacle rectangles.
+        obstacles: Extra legacy obstacle rectangles from Part 1.
+        level: ``"easy"``, ``"medium"``, or ``"hard"``.
 
     In headless mode no display is initialized. The SDL video/audio drivers are
     set to ``dummy`` as a safety net, but rendering methods are never called.
@@ -48,6 +55,7 @@ class Simulation:
         render_mode: str | None = None,
         seed: int | None = None,
         obstacles: Sequence[pygame.Rect] | None = None,
+        level: str = DEFAULT_LEVEL,
     ) -> None:
         if render_mode not in (None, "human"):
             raise ValueError("render_mode must be None or 'human'")
@@ -59,7 +67,7 @@ class Simulation:
             pygame.display.init()
             pygame.font.init()
             self.screen = pygame.display.set_mode((SCREEN_WIDTH, SCREEN_HEIGHT))
-            pygame.display.set_caption("NeuroDrive - Part 1")
+            pygame.display.set_caption("NeuroDrive - Part 2")
         else:
             # Never open a window during training / benchmarking.
             os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
@@ -69,50 +77,75 @@ class Simulation:
         self.car = Car(self.road)
         self.obstacles: list[pygame.Rect] = list(obstacles) if obstacles else []
 
+        self.level_name = level.lower()
+        self.level: LevelConfig = get_level_config(self.level_name)
+        self.traffic = TrafficManager(self.road, self.level)
+        self.obstacle_manager = ObstacleManager(self.road, self.level)
+        self.traffic_light = TrafficLight(self.road, self.level)
+
         self._seed = seed
         self.rng: np.random.Generator = np.random.default_rng(seed)
         self.distance: float = 0.0
         self.collision: bool = False
         self.off_road: bool = False
+        self.red_violation: bool = False
+        self.stopped_properly: bool = False
         self.done: bool = False
+        self.safe_path_removals: int = 0
 
         self.reset(seed=seed)
 
     # ------------------------------------------------------------------
-    # Obstacles (Part 2 will replace this with a traffic/obstacle manager)
+    # Legacy Part 1 obstacle helpers
     # ------------------------------------------------------------------
     def set_obstacles(self, obstacles: Sequence[pygame.Rect]) -> None:
-        """Replace the obstacle list. Rectangles are stored by reference."""
+        """Replace the extra legacy obstacle list."""
         self.obstacles = list(obstacles)
 
     def add_obstacle(self, obstacle: pygame.Rect) -> None:
-        """Append one obstacle rectangle."""
+        """Append one extra legacy obstacle rectangle."""
         self.obstacles.append(obstacle)
 
     def clear_obstacles(self) -> None:
-        """Remove all obstacle rectangles."""
+        """Remove all extra legacy obstacle rectangles."""
         self.obstacles.clear()
 
     # ------------------------------------------------------------------
     # Simulation API
     # ------------------------------------------------------------------
+    def set_level(self, level_name: str) -> None:
+        """Switch level, rebuild managers, and reset the episode."""
+        self.level_name = level_name.lower()
+        self.level = get_level_config(self.level_name)
+        self.traffic = TrafficManager(self.road, self.level)
+        self.obstacle_manager = ObstacleManager(self.road, self.level)
+        self.traffic_light = TrafficLight(self.road, self.level)
+        self.reset(seed=self._seed)
+
     def reset(self, seed: int | None = None) -> Info:
         """Reset the episode and return the initial info dictionary.
 
-        Passing ``seed`` re-seeds the internal numpy Generator. Omitting it
-        continues the existing random stream, which is the usual Gymnasium
-        behaviour and avoids repeating identical episodes.
+        Passing ``seed`` re-seeds the master Generator. Child Generators for
+        traffic, obstacles, and the light are derived from it.
         """
         if seed is not None:
             self._seed = seed
             self.rng = np.random.default_rng(seed)
+
+        child_seeds = self.rng.integers(0, 2**63 - 1, size=3)
+        self.traffic.reset(np.random.default_rng(int(child_seeds[0])))
+        self.obstacle_manager.reset(np.random.default_rng(int(child_seeds[1])))
+        self.traffic_light.reset(np.random.default_rng(int(child_seeds[2])))
 
         self.road.reset()
         self.car.reset()
         self.distance = 0.0
         self.collision = False
         self.off_road = False
+        self.red_violation = False
+        self.stopped_properly = False
         self.done = False
+        self.safe_path_removals = 0
         return self._info()
 
     def step(self, action_or_inputs: ActionInput) -> Info:
@@ -123,8 +156,8 @@ class Simulation:
                 ``(steer, speed_cmd)`` pair.
 
         Returns:
-            Info dict with at least ``collision``, ``off_road``, ``distance``,
-            and ``speed``. Also includes ``done``, ``lane`` and ``target_lane``.
+            Info dict including collision, off_road, red_violation, light,
+            distance, speed, and the Part 1 keys.
         """
         if self.done:
             return self._info()
@@ -134,12 +167,38 @@ class Simulation:
         self.car.update(DT)
         self.road.update(self.car.speed, DT)
         self.distance += self.car.speed * DT
+        player_front_y = self.car.y - self.car.height / 2.0
+
+        self.traffic.update(
+            DT,
+            self.car.speed,
+            self.obstacle_manager.get_rects() + self.obstacles,
+        )
+        self.obstacle_manager.update(
+            DT,
+            self.car.speed,
+            self.traffic.get_rects() + self.obstacles,
+        )
+        self.traffic_light.update(DT, self.car.speed, player_front_y)
 
         player_rect = self.car.get_rect()
-        self.collision = check_collision(player_rect, self.obstacles)
+        self.collision = check_collision(
+            player_rect, self.get_all_obstacle_rects()
+        )
         self.off_road = self.road.is_off_road(player_rect)
+        self._enforce_safe_path()
+        self.red_violation = self.traffic_light.red_violation
+        self.stopped_properly = self.traffic_light.stopped_properly
         self.done = self.collision or self.off_road
         return self._info()
+
+    def get_all_obstacle_rects(self) -> list[pygame.Rect]:
+        """Return traffic + obstacle + legacy collision rectangles."""
+        return (
+            self.traffic.get_rects()
+            + self.obstacle_manager.get_rects()
+            + list(self.obstacles)
+        )
 
     def _parse_action(self, action_or_inputs: ActionInput) -> tuple[int, int]:
         if isinstance(action_or_inputs, numbers.Integral):
@@ -157,6 +216,44 @@ class Simulation:
             "action must be an int 0..8 or a (steer, speed_cmd) pair"
         )
 
+    def _enforce_safe_path(self) -> None:
+        """Remove traffic if relative speeds close every lane in a band.
+
+        Spawn-time checks prevent most unsafe bands. This is the documented
+        last-resort invariant keeper for moving traffic.
+        """
+        for _ in range(SAFE_PATH_MAX_REMOVALS):
+            rects = self.get_all_obstacle_rects()
+            band = find_blocked_band(
+                self.road, rects, self.level["safe_band_height"]
+            )
+            if band is None:
+                return
+            band_top, band_bottom, _ = band
+
+            traffic_candidates = [
+                car
+                for car in self.traffic.cars
+                if band_top <= car.y <= band_bottom
+            ]
+            if traffic_candidates:
+                self.traffic.remove_car(max(traffic_candidates, key=lambda c: c.y))
+                self.safe_path_removals += 1
+                continue
+
+            obstacle_candidates = [
+                obstacle
+                for obstacle in self.obstacle_manager.obstacles
+                if band_top <= obstacle.y <= band_bottom
+            ]
+            if obstacle_candidates:
+                self.obstacle_manager.remove_obstacle(
+                    max(obstacle_candidates, key=lambda o: o.y)
+                )
+                self.safe_path_removals += 1
+                continue
+            return
+
     def _info(self) -> Info:
         return {
             "collision": self.collision,
@@ -166,14 +263,20 @@ class Simulation:
             "lane": self.car.current_lane,
             "target_lane": self.car.target_lane,
             "done": self.done,
+            "red_violation": self.red_violation,
+            "light": self.traffic_light.light,
+            "stopped_properly": self.stopped_properly,
         }
 
     # ------------------------------------------------------------------
     # Rendering
     # ------------------------------------------------------------------
     def draw(self, surface: pygame.Surface) -> None:
-        """Draw the current world state to ``surface``."""
+        """Draw road, stop line/light, obstacles, traffic, then player."""
         self.road.draw(surface)
+        self.traffic_light.draw(surface)
+        self.obstacle_manager.draw(surface)
+
         for obstacle in self.obstacles:
             pygame.draw.rect(surface, OBSTACLE_COLOR, obstacle)
             pygame.draw.rect(
@@ -182,6 +285,8 @@ class Simulation:
                 obstacle,
                 width=OBSTACLE_BORDER_WIDTH,
             )
+
+        self.traffic.draw(surface)
         self.car.draw(surface)
 
     def render(self) -> None:

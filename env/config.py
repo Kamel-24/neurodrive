@@ -8,6 +8,8 @@ magic numbers.
 
 from __future__ import annotations
 
+from typing import TypedDict
+
 # ---------------------------------------------------------------------------
 # Window / timing
 # ---------------------------------------------------------------------------
@@ -98,5 +100,202 @@ HUD_LARGE_FONT_SIZE: int = 36
 HUD_MARGIN: int = 14
 HUD_LINE_HEIGHT: int = 28
 HUD_PANEL_PADDING: int = 10
-HUD_PANEL_WIDTH: int = 290
+HUD_PANEL_WIDTH: int = 340
 HUD_PANEL_BORDER_WIDTH: int = 2
+
+# ---------------------------------------------------------------------------
+# Part 2: traffic
+# ---------------------------------------------------------------------------
+TRAFFIC_CAR_WIDTH: int = 58
+TRAFFIC_CAR_HEIGHT: int = 100
+TRUCK_WIDTH: int = 72
+TRUCK_HEIGHT: int = 156
+TRAFFIC_SPAWN_MARGIN: float = 140.0
+TRAFFIC_DESPAWN_MARGIN: float = 140.0
+TRAFFIC_FOLLOW_GAP: float = 22.0
+TRAFFIC_MIN_APPROACH_SPEED: float = 12.0
+
+# Shared spawning / safe-path settings.
+SPAWN_MAX_ATTEMPTS: int = 30
+SPAWN_RETRY_STEPS: int = 5
+SAFE_PATH_MAX_REMOVALS: int = 4
+
+# ---------------------------------------------------------------------------
+# Part 2: obstacles
+# ---------------------------------------------------------------------------
+CONE_WIDTH: int = 28
+CONE_HEIGHT: int = 34
+BOX_WIDTH: int = 64
+BOX_HEIGHT: int = 64
+STOPPED_CAR_WIDTH: int = CAR_WIDTH
+STOPPED_CAR_HEIGHT: int = CAR_HEIGHT
+OBSTACLE_SPAWN_MARGIN: float = 140.0
+OBSTACLE_DESPAWN_MARGIN: float = 140.0
+
+# ---------------------------------------------------------------------------
+# Part 2: traffic light
+# ---------------------------------------------------------------------------
+LIGHT_SPAWN_OFFSET: float = 120.0
+LIGHT_DESPAWN_MARGIN: float = 80.0
+LIGHT_STOP_DISTANCE_MAX: float = 900.0
+STOPPED_SPEED_THRESHOLD: float = 5.0
+STOP_LINE_THICKNESS: int = 10
+STOP_LINE_BORDER_WIDTH: int = 2
+LIGHT_HOUSING_WIDTH: int = 30
+LIGHT_HOUSING_HEIGHT: int = 88
+LIGHT_CIRCLE_RADIUS: int = 9
+LIGHT_SYMBOL_OFFSET_X: float = 38.0
+LIGHT_STATES: tuple[str, ...] = ("green", "yellow", "red")
+LIGHT_NONE: str = "none"
+LIGHT_VALUES: dict[str, float] = {"green": 0.0, "yellow": 0.5, "red": 1.0}
+VIOLATION_MESSAGE_STEPS: int = 120
+
+# ---------------------------------------------------------------------------
+# Part 2: colors
+# ---------------------------------------------------------------------------
+TRAFFIC_CAR_COLOR: tuple[int, int, int] = (56, 112, 190)
+TRAFFIC_TRUCK_COLOR: tuple[int, int, int] = (120, 126, 138)
+TRAFFIC_WINDOW_COLOR: tuple[int, int, int] = (30, 40, 55)
+TRAFFIC_SHADOW_COLOR: tuple[int, int, int] = (24, 25, 27)
+TRAFFIC_BORDER_RADIUS: int = 10
+
+CONE_COLOR: tuple[int, int, int] = (238, 120, 34)
+CONE_STRIPE_COLOR: tuple[int, int, int] = (245, 245, 235)
+BOX_COLOR: tuple[int, int, int] = (150, 100, 55)
+BOX_BORDER_COLOR: tuple[int, int, int] = (82, 52, 24)
+STOPPED_CAR_COLOR: tuple[int, int, int] = (120, 124, 132)
+STOPPED_CAR_WINDOW_COLOR: tuple[int, int, int] = (40, 50, 65)
+
+STOP_LINE_COLOR: tuple[int, int, int] = (245, 245, 240)
+STOP_LINE_BORDER_COLOR: tuple[int, int, int] = (30, 30, 30)
+LIGHT_HOUSING_COLOR: tuple[int, int, int] = (22, 22, 24)
+LIGHT_OFF_COLOR: tuple[int, int, int] = (55, 55, 58)
+LIGHT_GREEN_COLOR: tuple[int, int, int] = (40, 220, 90)
+LIGHT_YELLOW_COLOR: tuple[int, int, int] = (250, 200, 40)
+LIGHT_RED_COLOR: tuple[int, int, int] = (245, 55, 55)
+
+# ---------------------------------------------------------------------------
+# Level definitions
+# ---------------------------------------------------------------------------
+class TrafficLevel(TypedDict):
+    enabled: bool
+    max_cars: int
+    spawn_interval_steps: tuple[int, int]
+    speed_range: tuple[float, float]
+    truck_probability: float
+    truck_speed_factor: float
+
+
+class ObstacleLevel(TypedDict):
+    enabled: bool
+    spawn_interval_steps: tuple[int, int]
+    type_weights: dict[str, float]
+
+
+class TrafficLightLevel(TypedDict):
+    enabled: bool
+    green_steps: int
+    yellow_steps: int
+    red_steps: int
+    spawn_distance_range: tuple[float, float]
+
+
+class LevelConfig(TypedDict):
+    name: str
+    traffic: TrafficLevel
+    obstacles: ObstacleLevel
+    traffic_light: TrafficLightLevel
+    min_spawn_gap: float
+    safe_band_height: float
+
+
+LEVELS: dict[str, LevelConfig] = {
+    "easy": {
+        "name": "Easy",
+        "traffic": {
+            "enabled": True,
+            "max_cars": 3,
+            "spawn_interval_steps": (90, 150),
+            "speed_range": (100.0, 150.0),
+            "truck_probability": 0.10,
+            "truck_speed_factor": 0.80,
+        },
+        "obstacles": {
+            "enabled": False,
+            "spawn_interval_steps": (160, 260),
+            "type_weights": {"cone": 0.4, "box": 0.4, "stopped_car": 0.2},
+        },
+        "traffic_light": {
+            "enabled": False,
+            "green_steps": 180,
+            "yellow_steps": 60,
+            "red_steps": 180,
+            "spawn_distance_range": (900.0, 1400.0),
+        },
+        "min_spawn_gap": 220.0,
+        "safe_band_height": 200.0,
+    },
+    "medium": {
+        "name": "Medium",
+        "traffic": {
+            "enabled": True,
+            "max_cars": 6,
+            "spawn_interval_steps": (60, 110),
+            "speed_range": (70.0, 180.0),
+            "truck_probability": 0.20,
+            "truck_speed_factor": 0.75,
+        },
+        "obstacles": {
+            "enabled": True,
+            "spawn_interval_steps": (120, 200),
+            "type_weights": {"cone": 0.4, "box": 0.4, "stopped_car": 0.2},
+        },
+        "traffic_light": {
+            "enabled": False,
+            "green_steps": 180,
+            "yellow_steps": 60,
+            "red_steps": 180,
+            "spawn_distance_range": (900.0, 1400.0),
+        },
+        "min_spawn_gap": 200.0,
+        "safe_band_height": 220.0,
+    },
+    "hard": {
+        "name": "Hard",
+        "traffic": {
+            "enabled": True,
+            "max_cars": 8,
+            "spawn_interval_steps": (40, 80),
+            "speed_range": (60.0, 220.0),
+            "truck_probability": 0.25,
+            "truck_speed_factor": 0.70,
+        },
+        "obstacles": {
+            "enabled": True,
+            "spawn_interval_steps": (90, 150),
+            "type_weights": {"cone": 0.3, "box": 0.4, "stopped_car": 0.3},
+        },
+        "traffic_light": {
+            "enabled": True,
+            "green_steps": 150,
+            "yellow_steps": 50,
+            "red_steps": 170,
+            "spawn_distance_range": (900.0, 1400.0),
+        },
+        "min_spawn_gap": 180.0,
+        "safe_band_height": 240.0,
+    },
+}
+
+DEFAULT_LEVEL: str = "easy"
+LEVEL_NAMES: tuple[str, ...] = tuple(LEVELS)
+
+
+def get_level_config(level_name: str) -> LevelConfig:
+    """Return a level config, raising a clear error for unknown names."""
+    key = level_name.lower()
+    if key not in LEVELS:
+        choices = ", ".join(LEVEL_NAMES)
+        raise ValueError(f"unknown level {level_name!r}; choose from {choices}")
+    return LEVELS[key]
+

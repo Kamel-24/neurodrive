@@ -1,12 +1,12 @@
 # NeuroDrive
 
-A 2D top-down highway driving simulator that will later be used as a
-Gymnasium + Stable-Baselines3 reinforcement-learning environment.
+A 2D top-down highway driving simulator designed as a Gymnasium +
+Stable-Baselines3 reinforcement-learning environment.
 
-This repository currently contains **Part 1: Game Engine and Physics** only.
-Parts 2-5 (traffic, obstacles, sensors, Gymnasium env, rewards, training,
-evaluation) are intentionally not implemented yet, but the Part 1 API is
-designed so they can be added without changing the engine.
+**Part 1 (Game Engine and Physics)** and **Part 2 (Traffic, Obstacles, and
+Traffic Light)** are implemented. Parts 3-5 (sensors, Gymnasium env, rewards,
+training, evaluation) are intentionally not implemented yet, but the public API
+is designed so they can be added without changing the engine.
 
 ## Project layout
 
@@ -14,261 +14,285 @@ designed so they can be added without changing the engine.
 neurodrive/
 ├── env/
 │   ├── __init__.py
-│   ├── config.py          # shared constants (Part 2 will extend)
+│   ├── config.py          # shared constants + level definitions
 │   ├── road.py            # Part 1: road geometry + scrolling
 │   ├── car.py             # Part 1: player car + collision helper
-│   └── game_core.py       # Part 1: fixed-timestep Simulation
+│   ├── game_core.py       # Part 1/2: fixed-timestep Simulation
+│   ├── traffic.py         # Part 2: traffic cars + spawn/safe-path helpers
+│   ├── obstacles.py       # Part 2: static obstacles
+│   └── traffic_light.py   # Part 2: traffic light state machine
 ├── train/                 # Part 4/5 placeholder package
 ├── eval/                  # Part 5 placeholder package
 ├── models/  logs/  results/
-├── play.py                # Part 1: manual keyboard driving
-├── benchmark_headless.py  # Part 1: headless steps/sec benchmark
+├── play.py                # manual keyboard driving
+├── benchmark_headless.py  # headless steps/sec benchmark
+├── test_part1.py
+├── test_part2.py
 ├── requirements.txt
 └── README.md
 ```
 
 ## Setup
 
-Python 3.10+ is required. Part 1 itself only needs `pygame` and `numpy`.
-
 ```bash
-cd neurodrive
-python3 -m venv .venv
+python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
-`gymnasium`, `stable-baselines3`, `matplotlib`, `pandas`, and `tensorboard`
-are included for Parts 2-5 and are not imported by the Part 1 engine.
+## Run
 
-## Run Part 1
+Manual driving:
 
 ```bash
-cd neurodrive
-python play.py
+python play.py --level easy
+python play.py --level medium
+python play.py --level hard
+python play.py --level hard --seed 42
 ```
 
 Controls:
 
-| Key | Action |
-| --- | --- |
-| Left / Right | Change one lane |
-| Up | Accelerate |
-| Down | Brake |
-| R | Restart |
-| Esc | Quit |
+- `Left / Right`: change lane
+- `Up`: accelerate
+- `Down`: brake
+- `1 / 2 / 3`: switch level and restart
+- `R`: restart
+- `Esc`: quit
 
-The HUD shows speed, lane, distance, and a red `COLLISION` / `OFF ROAD`
-message when the episode ends. Lane changes are smooth; a new steering command
-is ignored until the current lane change finishes. Speed is clamped to
-`[MIN_SPEED, MAX_SPEED]`.
-
-### Temporary test obstacles
-
-`play.py` creates three static test rectangles in `_temporary_obstacles()`.
-They are explicitly marked **TEMPORARY**. Start in the middle lane and steer
-left or right to drive into one and verify collision detection. Delete that
-helper when the Part 2 obstacle/traffic managers are added.
-
-### Headless benchmark
+Headless benchmark (no window):
 
 ```bash
-cd neurodrive
-python benchmark_headless.py --steps 100000
+python benchmark_headless.py --steps 100000 --level easy
+python benchmark_headless.py --steps 100000 --level medium
+python benchmark_headless.py --steps 100000 --level hard
 ```
 
-The benchmark uses `render_mode=None`, never opens a window, runs random
-Discrete(9) actions from a seeded numpy Generator, and prints steps/second.
-It also prints `Display initialized: False` to confirm that no pygame display
-was created.
-
-## Coordinate system and the fixed player position
-
-The player car **never moves vertically**. Its `y` is fixed at
-`PLAYER_Y` (screen space), and forward movement is represented by:
-
-1. `Road.scroll_offset` advancing with the player's speed.
-2. Future traffic/obstacle objects moving downward at the relative speed.
-
-Therefore, Part 2 and Part 3 objects should be positioned in **screen
-coordinates relative to the fixed player position**, not in a world
-coordinate that moves the player. A traffic car that is "ahead" starts at a
-smaller screen `y` and moves down as the player advances.
-
-All physics and collision logic use screen-space `pygame.Rect`s. Drawing is
-never required for simulation.
-
-## Fixed-timestep core
-
-`Simulation.step()` advances exactly one `DT = 1 / FPS` timestep. The manual
-loop uses an accumulator and calls `step()` zero or more times per rendered
-frame, so physics does not depend on rendering speed.
-
-`render_mode=None` is fully headless. The SDL video/audio drivers are set to
-`dummy` defensively, but no display is initialized and `render()` does
-nothing. `render_mode="human"` creates the pygame window and enables
-`render()`.
-
-All randomness is held in `Simulation.rng`, a seeded
-`numpy.random.Generator`. Passing a seed to `reset(seed=...)` re-seeds it;
-calling `reset()` without a seed continues the existing random stream.
-
-## Action encoding
-
-The action space is `Discrete(9)`:
-
-```text
-action = steer * 3 + speed_cmd
-
-steer:     0 = left, 1 = stay, 2 = right
-speed_cmd: 0 = brake, 1 = hold, 2 = accelerate
-```
-
-| action | steer | speed |
-| ---: | :---: | :---: |
-| 0 | left | brake |
-| 1 | left | hold |
-| 2 | left | accelerate |
-| 3 | stay | brake |
-| 4 | stay | hold |
-| 5 | stay | accelerate |
-| 6 | right | brake |
-| 7 | right | hold |
-| 8 | right | accelerate |
-
-Use either `decode_action(action)` or `Car.decode_action(action)` to get
-`(steer, speed_cmd)`.
-
-## Public API for Parts 2 and 3
-
-### `Road` (`env/road.py`)
-
-```python
-Road(
-    num_lanes: int = NUM_LANES,
-    lane_width: int = LANE_WIDTH,
-    screen_width: int = SCREEN_WIDTH,
-    screen_height: int = SCREEN_HEIGHT,
-)
-```
-
-| Member | Description |
-| --- | --- |
-| `num_lanes` | Number of lanes. |
-| `lane_width` | Width of one lane in pixels. |
-| `scroll_offset` | Scrolling dash offset in pixels, modulo `DASH_PERIOD`. |
-| `lane_center_x(lane_index) -> float` | Center x of a lane. Raises `IndexError` if invalid. |
-| `road_left_x() -> float` | Left road edge. |
-| `road_right_x() -> float` | Right road edge. |
-| `get_lane_from_x(x) -> int` | Lane containing x, clamped to valid lanes. |
-| `is_off_road(rect) -> bool` | True if a rect crosses either road edge. |
-| `reset() -> None` | Reset scroll offset. |
-| `update(speed, dt) -> None` | Advance scrolling. Logic only. |
-| `draw(surface) -> None` | Render road. Never needed headless. |
-
-The road is centered on the screen. For the default 3 lanes, the road spans
-x = 120 to 840 with lane centers at 240, 480, and 720.
-
-### `Car` (`env/car.py`)
-
-```python
-Car(road: Road, lane: int | None = None, initial_speed: float = INITIAL_SPEED)
-```
-
-| Member | Description |
-| --- | --- |
-| `x`, `y` | Screen position. `y` stays at `PLAYER_Y`. |
-| `speed` | Forward speed in pixels/second, clamped to `[MIN_SPEED, MAX_SPEED]`. |
-| `current_lane` | Lane the car started in / most recently completed. |
-| `target_lane` | Destination lane during a lane change. |
-| `width`, `height` | Collision size. |
-| `normalized_speed -> float` | `speed / MAX_SPEED`, in `[0, 1]`. |
-| `normalized_lane -> float` | Continuous lateral position, 0 = leftmost center, 1 = rightmost center. |
-| `is_changing_lane -> bool` | True while moving between lane centers. |
-| `apply_action(steer, speed_cmd) -> None` | Request controls for the next `update`. Steering is ignored mid-change; speed is accepted. |
-| `update(dt) -> None` | Integrate speed and lateral movement. Logic only. |
-| `get_rect() -> pygame.Rect` | Collision rectangle centered on the car. |
-| `reset(lane=None) -> None` | Reset to center lane (or a given lane). |
-| `draw(surface) -> None` | Render car. Never needed headless. |
-| `Car.decode_action(action) -> (steer, speed_cmd)` | Static helper. |
-
-Speed commands are consumed by the next `update()` and then revert to
-`SPEED_HOLD`, so callers must apply an action every timestep (as `Simulation`
-and the manual loop do).
-
-### Collision helpers (`env/car.py`)
-
-```python
-decode_action(action: int) -> tuple[int, int]
-check_collision(player_rect, list_of_rects) -> bool
-```
-
-`check_collision` uses `pygame.Rect.colliderect` and returns on the first
-intersection. Off-road checking is separate via `Road.is_off_road(rect)`.
-
-### `Simulation` (`env/game_core.py`)
-
-```python
-Simulation(
-    render_mode: str | None = None,
-    seed: int | None = None,
-    obstacles: Sequence[pygame.Rect] | None = None,
-)
-```
-
-| Member | Description |
-| --- | --- |
-| `road`, `car` | Owned `Road` and `Car`. |
-| `obstacles` | Current list of collision rectangles. |
-| `rng` | Seeded `numpy.random.Generator`. |
-| `distance` | Total pixels travelled this episode. |
-| `collision`, `off_road`, `done` | Terminal state flags. |
-| `reset(seed=None) -> info` | Reset episode. Re-seeds only when `seed` is given. |
-| `step(action_or_inputs) -> info` | Advance exactly one fixed timestep. Accepts an int 0-8 or `(steer, speed_cmd)`. |
-| `set_obstacles(rects)`, `add_obstacle(rect)`, `clear_obstacles()` | Manage collision rects. |
-| `draw(surface) -> None` | Draw road, obstacles, car. |
-| `render() -> None` | Draw and flip, only when `render_mode="human"`. |
-| `close() -> None` | Release the display if one was created. |
-
-`step()` returns:
-
-```python
-{
-    "collision": bool,   # hit an obstacle
-    "off_road": bool,    # car rect crossed a road edge
-    "distance": float,   # pixels travelled this episode
-    "speed": float,      # current speed, px/s
-    "lane": int,         # current_lane
-    "target_lane": int,  # target_lane
-    "done": bool,        # collision or off_road
-}
-```
-
-Once `done` is true, further `step()` calls are no-ops until `reset()`. This
-lets a manual game freeze on the crash screen and lets an RL wrapper end the
-episode cleanly.
-
-## Integration notes for later parts
-
-- **Part 2 traffic/obstacles:** update their screen `y` by relative speed and
-  pass their rectangles to `Simulation.set_obstacles()` (or build a manager
-  that returns rects). Traffic lights and sensors can use `Road` geometry
-  methods directly.
-- **Part 3 sensors:** cast rays in screen space against the same obstacle
-  rectangles. Keep the simulation headless and only call `draw()`/`render()`
-  in human mode.
-- **Part 3 Gymnasium env:** wrap `Simulation`. Map `Discrete(9)` directly to
-  `step(action)`, use `info["done"]` for termination, and call
-  `reset(seed=...)` from `DrivingEnv.reset`.
-- **Part 4 rewards:** consume `info` fields plus car state (`speed`,
-  `normalized_lane`, etc.). No engine changes are required.
-
-## Quick verification
+Tests:
 
 ```bash
-cd neurodrive
-python benchmark_headless.py --steps 100000
+python test_part1.py
+python test_part2.py
 ```
 
-Expected output includes `Display initialized: False` and a steps/sec number
-well above the several-thousand-steps/sec target on a normal machine.
+## Levels
+
+All level parameters live in `env/config.py` under `LEVELS`. Each level can
+enable/disable traffic, obstacles, and traffic lights independently.
+
+| Level | Traffic | Obstacles | Traffic light | Notes |
+|---|---:|---:|---:|---|
+| Easy | on | off | off | few cars, similar speeds |
+| Medium | on | on | off | more/varied traffic, cones/boxes/stopped cars |
+| Hard | on | on | on | dense traffic, obstacles, GREEN/YELLOW/RED cycle |
+
+## World model (relative motion)
+
+The player stays at a fixed screen `y` (`PLAYER_Y` in `config.py`). Forward
+motion is represented by scrolling the road and moving world objects down the
+screen by `player_speed * dt`.
+
+- **Static world objects** (obstacles, stop line): move down by
+  `player_speed * dt`.
+- **Traffic cars**: have their own world speed; their screen `y` changes by
+  `(player_speed - car_speed) * dt`. Slower cars approach the player; faster
+  cars move upward relative to the player.
+- Objects spawn above the screen and are removed once they leave the bottom
+  (with a margin).
+
+All speeds are pixels/second and `dt` is the fixed simulation timestep from
+`config.py` (`DT = 1/FPS`).
+
+## Part 2 public API
+
+### `TrafficCar` (`env/traffic.py`)
+
+- `TrafficCar(lane, x, y, speed, width, height, vehicle_type)`
+- Fields: `lane`, `x`, `y`, `speed`, `width`, `height`, `vehicle_type`
+- `update(dt, player_speed) -> None`: moves by `(player_speed - speed) * dt`.
+- `get_rect() -> pygame.Rect`: collision rectangle.
+- `draw(surface) -> None`: rendering only.
+
+### `TrafficManager` (`env/traffic.py`)
+
+- `TrafficManager(road, level, rng=None)`
+- `reset(rng) -> None`: clears cars and attaches a seeded Generator.
+- `update(dt, player_speed, other_rects=()) -> None`: moves cars, applies a
+  simple same-lane following rule, removes off-screen cars, and spawns new cars.
+- `get_rects() -> list[pygame.Rect]`: collision rects for Part 3 raycasts.
+- `remove_car(car) -> None`: used by the runtime safe-path guard.
+- `draw(surface) -> None`
+- `cars`: current `TrafficCar` objects.
+
+Traffic spawn uses the level's `speed_range` and `truck_probability`. Spawned
+speeds are capped below the current player speed when possible so spawned cars
+approach; at very low player speeds normal world speeds are allowed.
+
+### `Obstacle` / `ObstacleManager` (`env/obstacles.py`)
+
+`Obstacle` fields: `obstacle_type` (`"cone" | "box" | "stopped_car"`), `lane`,
+`x`, `y`, `width`, `height`.
+
+- `update(dt, player_speed) -> None`: moves down by `player_speed * dt`.
+- `get_rect() -> pygame.Rect`
+- `draw(surface) -> None`
+
+`ObstacleManager`:
+
+- `ObstacleManager(road, level, rng=None)`
+- `reset(rng) -> None`
+- `update(dt, player_speed, other_rects=()) -> None`
+- `get_rects() -> list[pygame.Rect]`
+- `remove_obstacle(obstacle) -> None`
+- `draw(surface) -> None`
+- `obstacles`: current `Obstacle` objects.
+
+Obstacle spawning is paused while `player_speed <= 0` to avoid piling static
+objects above a stopped car.
+
+### `TrafficLight` (`env/traffic_light.py`)
+
+- `TrafficLight(road, level, rng=None)`
+- `reset(rng) -> None`
+- `update(dt, player_speed, player_front_y) -> None`
+- `draw(surface) -> None`
+
+Properties / queries:
+
+- `state`: `"green" | "yellow" | "red" | "none"`
+- `light`: same as state for active/disabled light (`"none"` when disabled).
+- `light_value`: `0.0` green/none, `0.5` yellow, `1.0` red (Part 3 observation).
+- `has_active_light`
+- `stop_line_y`
+- `passed_line`
+- `red_violation`: `True` only on the step the player's front crosses the stop
+  line while red.
+- `stopped_properly`: `True` only once per red phase when the player is near
+  zero speed before reaching the stop line.
+- `has_stopped_for_red`: latched for the current red phase.
+- `distance_to_stop_line(player_front_y) -> float`: raw pixels,
+  `player_front_y - stop_line_y`; negative after passing; `0.0` when inactive.
+- `normalized_stop_distance(player_front_y) -> float`: `0` at/near the line,
+  clipped to `1` far away, and `1` when there is no active light or the line
+  has been passed.
+
+The light cycles in simulation steps: `GREEN -> YELLOW -> RED -> GREEN`.
+Durations and spawn distance range come from the level config. Only one light
+is active at a time. When `traffic_light.enabled` is false, the light stays in
+the neutral disabled state.
+
+### Safe-path helpers (`env/traffic.py`)
+
+- `is_spawn_safe(road, lane, y, height, existing_rects, min_gap, band_height) -> bool`
+- `find_blocked_band(road, rects, band_height) -> tuple | None`
+- `all_lanes_blocked(road, rects, band_height) -> bool`
+
+## Simulation API (Part 1 preserved, Part 2 extended)
+
+```python
+from env.game_core import Simulation
+
+sim = Simulation(render_mode=None, seed=42, level="hard")
+info = sim.reset(seed=42)
+info = sim.step(4)                  # Discrete(9)
+info = sim.step((1, 2))             # (steer, speed_cmd)
+rects = sim.get_all_obstacle_rects()
+light = sim.traffic_light
+sim.close()
+```
+
+`Simulation` constructor:
+
+```python
+Simulation(render_mode=None, seed=None, obstacles=None, level="easy")
+```
+
+Key methods/properties:
+
+- `reset(seed=None) -> info`
+- `step(action_or_inputs) -> info`
+- `get_all_obstacle_rects() -> list[pygame.Rect]`: traffic + obstacles + legacy
+  extra obstacles.
+- `set_level(level_name) -> None`: rebuilds managers and resets.
+- `traffic`, `obstacle_manager`, `traffic_light`
+- Legacy Part 1 helpers preserved: `set_obstacles`, `add_obstacle`,
+  `clear_obstacles`, `obstacles`.
+
+`reset(seed)` seeds one master `numpy.random.Generator` and derives three child
+generators (traffic, obstacles, light) via `rng.integers(...)`, keeping random
+streams reproducible and separated.
+
+## Info dict
+
+`step()` and `reset()` return:
+
+| Key | Type | Meaning |
+|---|---|---|
+| `collision` | `bool` | traffic/obstacle collision (Part 1 meaning preserved) |
+| `off_road` | `bool` | player left the road |
+| `distance` | `float` | cumulative forward distance in pixels |
+| `speed` | `float` | current player speed (px/s) |
+| `lane` | `int` | current lane index |
+| `target_lane` | `int` | target lane index |
+| `done` | `bool` | `collision or off_road` |
+| `red_violation` | `bool` | crossed stop line on red this step |
+| `light` | `str` | `"green"`, `"yellow"`, `"red"`, or `"none"` |
+| `stopped_properly` | `bool` | stopped before red line once this red phase |
+
+## Safe-path guarantee
+
+**Spawn-time guarantee:** `is_spawn_safe` rejects a spawn if adding the object
+would make the same lane too close (`min_spawn_gap`) or make every lane occupied
+within the configured `safe_band_height` vertical band. Both `TrafficManager`
+and `ObstacleManager` use this rule and pass the other manager's rects as
+`other_rects`.
+
+**Runtime guard:** because traffic cars move at different speeds, a band that
+was safe at spawn time can close later. After each step, `Simulation` checks for
+a fully blocked band and removes the lowest traffic car in that band as a
+last-resort invariant keeper (then obstacles only if needed). Removals are
+counted in `Simulation.safe_path_removals`.
+
+**Honest limitation:** the guarantee is enforced for the managed traffic and
+obstacle rects returned by `get_all_obstacle_rects()`, using the configured band
+height. It does not model future player steering around off-screen objects; it
+ensures there is at least one lane not occupied in every checked vertical band.
+Legacy extra `Simulation.obstacles` rectangles are included in collision/safety
+checks but are not spawned by the Part 2 managers.
+
+## Benchmarks
+
+Measured on this machine with `python benchmark_headless.py --steps 100000 --level ...`
+(headless, includes physics, managers, light, collisions, resets):
+
+| Level | Steps/sec | Resets | Safe-path removals |
+|---|---:|---:|---:|
+| Easy | ~123,000 | 0 | 0 |
+| Medium | ~18,600 | 0 | 159 |
+| Hard | ~18,100 | 0 | 133 |
+
+## Part 1 compatibility / changes
+
+Part 1 APIs were kept intact. The small changes made for Part 2 are:
+
+- `env/config.py`: extended with level configs, traffic/obstacle/light
+  constants, and `get_level_config`; no Part 1 constant renamed or removed.
+- `env/game_core.py`: `Simulation` gained optional `level` argument (default
+  `"easy"`), Part 2 managers, `set_level`, `get_all_obstacle_rects`, and extra
+  info keys. Existing Part 1 methods/keys/behavior remain.
+- `play.py`: replaced temporary Part 1 rectangles with real Part 2 managers and
+  added `--level`, `--seed`, level switching, and light/violation HUD.
+- `benchmark_headless.py`: added `--level`.
+- `env/__init__.py`: exports new Part 2 classes.
+
+## Known limitations / handoff notes
+
+- The traffic-light stop line uses the player front bumper crossing the line.
+  `distance_to_stop_line` is `player_front_y - stop_line_y` (positive when the
+  line is ahead on screen, negative after passing).
+- The runtime safe-path guard removes objects when relative traffic motion closes
+  a band. This preserves the invariant but can occasionally remove a visible car.
+- Traffic spawn is intentionally conservative when the player is moving so cars
+  approach from behind/ahead naturally; with the player stopped, spawning uses
+  normal world speeds.
+- No Gymnasium wrapper, sensors, reward, or training code yet (Parts 3-5).
