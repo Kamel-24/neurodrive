@@ -158,7 +158,8 @@ def is_spawn_safe_predictive(
     band_height: float,
     horizon_steps: int = SPAWN_HORIZON_STEPS,
     existing_arrays: tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray] | None = None,
-) -> bool:
+    return_reason: bool = False,
+):
     """Predictive spawn safety check, independent of player speed.
 
     State tuples are (lane, x, y, width, height, world_speed).
@@ -185,7 +186,7 @@ def is_spawn_safe_predictive(
 
     n = lanes.shape[0]
     if n <= 1:
-        return True
+        return (True, "ok") if return_reason else True
 
     ts = np.arange(horizon_steps + 1, dtype=np.float32)
     # (T,n)
@@ -206,7 +207,7 @@ def is_spawn_safe_predictive(
         obottom = bottom[:, same]
         gap = np.maximum(otop - cbottom, ctop - obottom)
         if np.any(gap < int(min_gap) + 1):
-            return False
+            return (False, "gap") if return_reason else False
 
     # (2) all lanes blocked in any band
     nlanes = road.num_lanes
@@ -236,8 +237,9 @@ def is_spawn_safe_predictive(
         lm = (lanes == ln)[None, None, :]
         covered_all &= np.any(intersects & lm, axis=2)
         if not np.any(covered_all):
-            return True
-    return not np.any(covered_all)
+            return (True, "ok") if return_reason else True
+    ok = not np.any(covered_all)
+    return (ok, "ok" if ok else "band") if return_reason else ok
 
 
 def is_spawn_safe_predictive_stepwise(

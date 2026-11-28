@@ -182,6 +182,12 @@ class ObstacleManager:
             obstacle.update(dt, player_speed)
         self._remove_offscreen()
 
+        # Track on-screen obstacle time (for density diagnostics).
+        for obstacle in self.obstacles:
+            r = obstacle.get_rect()
+            if r.bottom > 0 and r.top < SCREEN_HEIGHT:
+                self.on_screen_obstacle_steps += 1
+
         # Pause spawning while the player is stationary: obstacles would pile up
         # above the screen and appear as an artificial wall on resume.
         if player_speed <= 0.0:
@@ -260,6 +266,7 @@ class ObstacleManager:
         existing_arrays = (lanes[:i], y0s[:i], ws[:i], hs[:i], vs[:i])
 
         for _ in range(SPAWN_MAX_ATTEMPTS):
+            self.spawn_attempts += 1
             pick = float(self.rng.random())
             obstacle_type = types[int(np.searchsorted(cumulative, pick, side="right"))]
             width, height = OBSTACLE_SPECS[obstacle_type]
@@ -268,15 +275,23 @@ class ObstacleManager:
             y = -height / 2.0 - OBSTACLE_SPAWN_MARGIN
 
             candidate = (lane, float(x), y, float(width), float(height), 0.0)
-            if not is_spawn_safe_predictive(
+            ok, reason = is_spawn_safe_predictive(
                 self.road,
                 candidate,
                 (),
                 self.level["min_spawn_gap"],
                 self.level["safe_band_height"],
                 existing_arrays=existing_arrays,
-            ):
+                return_reason=True,
+            )
+            if not ok:
                 self.spawn_rejections += 1
+                if reason == "gap":
+                    self.spawn_rejected_gap += 1
+                elif reason == "band":
+                    self.spawn_rejected_band += 1
+                else:
+                    self.spawn_rejected_other += 1
                 continue
 
             self.obstacles.append(
@@ -289,5 +304,6 @@ class ObstacleManager:
                     height=height,
                 )
             )
+            self.spawn_accepted += 1
             return True
         return False
