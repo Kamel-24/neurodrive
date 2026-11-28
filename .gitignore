@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+.Python
+.venv/
+venv/
+env/.venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.ipynb_checkpoints/
+
+# Secrets / local config
+.env
+.env.*
+*.token
+secrets/
+
+# NeuroDrive generated artifacts
+models/*
+!models/.gitkeep
+logs/*
+!logs/.gitkeep
+results/*
+!results/.gitkeep
+*.zip
+*.pth
+*.ckpt
+events.out.tfevents.*
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
