@@ -152,6 +152,12 @@ class ObstacleManager:
         self._spawn_timer = 0
         self.visible_removals = 0
         self.spawn_rejections = 0
+        self.spawn_attempts = 0
+        self.spawn_accepted = 0
+        self.spawn_rejected_gap = 0
+        self.spawn_rejected_band = 0
+        self.spawn_rejected_other = 0
+        self.on_screen_obstacle_steps = 0
         self._types = list(self.settings["type_weights"])
         cumulative = np.cumsum(
             [self.settings["type_weights"][name] for name in self._types],
@@ -166,6 +172,12 @@ class ObstacleManager:
         self._spawn_timer = 0
         self.visible_removals = 0
         self.spawn_rejections = 0
+        self.spawn_attempts = 0
+        self.spawn_accepted = 0
+        self.spawn_rejected_gap = 0
+        self.spawn_rejected_band = 0
+        self.spawn_rejected_other = 0
+        self.on_screen_obstacle_steps = 0
 
     def update(
         self,
