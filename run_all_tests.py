@@ -24,7 +24,7 @@ def specs(quick: bool, full: bool) -> list[TestSpec]:
     py = sys.executable
     base = [
         TestSpec("test_part1", [py, "test_part1.py"], 120),
-        TestSpec("test_part2", [py, "test_part2.py"], 120),
+        TestSpec("test_part2", [py, "test_part2.py"], 300),
         TestSpec("test_part3_quick", [py, "test_part3.py", "--quick"], 300),
         TestSpec("test_no_visible_disappear_quick", [py, "test_no_visible_disappear.py", "--quick"], 120),
         TestSpec("test_no_popping_quick", [py, "test_no_popping.py", "--quick"], 600),

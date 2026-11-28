@@ -18,7 +18,7 @@ neurodrive/
 │   ├── road.py            # Part 1: road geometry + scrolling
 │   ├── car.py             # Part 1: player car + collision helper
 │   ├── game_core.py       # Part 1/2: fixed-timestep Simulation
-│   ├── traffic.py         # Part 2: traffic cars + spawn/safe-path helpers
+│   ├── traffic.py         # Part 2: traffic cars + predictive spawn/safe-path
 │   ├── obstacles.py       # Part 2: static obstacles
 │   ├── traffic_light.py   # Part 2: traffic light state machine
 │   ├── sensors.py         # Part 3: 7-ray sensor
@@ -28,9 +28,16 @@ neurodrive/
 ├── models/  logs/  results/
 ├── play.py                # manual keyboard driving (--show-rays)
 ├── benchmark_headless.py  # headless steps/sec benchmark
+├── run_all_tests.py       # quick/full test runner with summary table
+├── test_part1.py
 ├── test_part2.py
 ├── test_part3.py
+├── test_no_visible_disappear.py
+├── test_no_popping.py
 ├── requirements.txt
+├── DECISIONS.md
+├── KNOWN_LIMITATIONS.md
+├── REPORT_SIMULATOR.md
 └── README.md
 ```
 
@@ -102,16 +109,21 @@ Controls:
 Headless benchmark (no window):
 
 ```bash
-python benchmark_headless.py --steps 100000 --level easy
-python benchmark_headless.py --steps 100000 --level medium
-python benchmark_headless.py --steps 100000 --level hard
+python benchmark_headless.py --steps 20000 --level hard --policy autopilot
+python benchmark_headless.py --steps 20000 --level hard --policy random
+# policies: random, accel, stopgo, autopilot
 ```
 
 Tests:
 
 ```bash
+python test_part1.py
 python test_part2.py
-python test_part3.py
+python test_part3.py --quick
+python test_no_visible_disappear.py --quick
+python test_no_popping.py --quick
+python run_all_tests.py          # quick suite, per-test timeout, summary table
+python run_all_tests.py --full   # includes full no-popping/no-visible-disappear
 ```
 
 ## Levels
@@ -343,7 +355,7 @@ Constructor: `DrivingEnv(level="easy", render_mode=None, seed=0, reward_fn=None)
 - Angles: 0° = straight ahead (up screen, negative y), negative = left, positive = right, -90° left, +90° right.
 - Direction: `dx = sin(a)`, `dy = -cos(a)`.
 - Origin: player rect center (`car.x, car.y`).
-- Range: `RAY_MAX_RANGE = 580` px (config). Rects are clipped to the visible screen (`y >= 0`) before ray tests so rays never see objects above the top of the screen, where the runtime safe-path guard may remove cars.
+- Range: `RAY_MAX_RANGE = 580` px (config). Rects are clipped to the visible screen (`y >= 0`) before ray tests so rays never see objects above the top of the screen.
 - Hits: nearest of traffic/obstacle rects (`Simulation.get_all_obstacle_rects()`) or road left/right edge lines. Normalized by `RAY_MAX_RANGE`, clipped to [0,1].
 
 ### Termination / truncation
@@ -380,52 +392,62 @@ Contract keys: `collision`, `red_violation`, `distance`, `speed`, `light`.
 Extra keys: `off_road`, `lane`, `target_lane`, `done`, `stopped_properly`,
 `steps`, `terminated`, `truncated`, `road_free`, `is_success`.
 
-### Part 3 performance
+### Performance (current, horizon 3600)
 
-Measured by `test_part3.py` on this machine (headless DrivingEnv.step, includes
-sensors, 50k steps/level, random actions, resets on done):
+Predictive spawn safety uses `SPAWN_HORIZON_STEPS=3600` (60s @60Hz) to catch
+stop-go/slow-player long-horizon convergence. This is safety-first and increases
+spawn-check CPU cost compared to earlier 600-step/pre-fix runs. Numbers below
+are measured on this machine; re-run benchmarks for your hardware.
 
-| Level | Steps/sec |
-|---|---:|
-| Easy | ~15,305 |
-| Medium | ~8,628 |
-| Hard | ~8,597 |
+**DrivingEnv.step (includes sensors/obs build; cProfile, 3000 steps, hard, autopilot):**
+~301 steps/s. Bottleneck: `is_spawn_safe_predictive` ~83% cumtime; ray sensors
+~10% and not dominant. Ray results unchanged.
 
-## Benchmarks
+**benchmark_headless.py (Simulation, 20000 steps, seed 42, measured):**
 
-Measured on this machine with `python benchmark_headless.py --steps 100000 --level ...`
-(headless, includes physics, managers, light, collisions, resets):
+| Level | random | accel | stopgo | autopilot |
+|---|---:|---:|---:|---:|
+| Easy | 157,572 | 31,605 | 40,545 | 6,930 |
+| Medium | see `/tmp/opencode/d9.log` | running | running | running |
+| Hard | see `/tmp/opencode/d9.log` | running | running | running |
 
-| Level | Steps/sec | Resets | Safe-path removals |
-|---|---:|---:|---:|
-| Easy | ~123,000 | 0 | 0 |
-| Medium | ~18,600 | 0 | 159 |
-| Hard | ~18,100 | 0 | 133 |
+*Note: benchmark run may still be in progress in this session; consult the log
+for final medium/hard numbers.*
+
+## Safe-path / no-popping design
+
+- **Predictive spawn check**: candidates are accepted only if they remain safe
+  over `SPAWN_HORIZON_STEPS=3600` in the player-speed=0 reference frame, with a
+  1px conservative floor-invariance margin.
+- **Constant traffic world speeds / static obstacles**: relative motion is
+  represented by objects moving down at `player_speed - world_speed`.
+- **Above-screen-only runtime guard**: `_enforce_safe_path` may remove only
+  objects whose rect is fully above the visible screen (`rect.bottom <= 0`).
+  It never moves or deletes on-screen objects.
+- **Offscreen cleanup** only when an object's whole rect is outside the screen
+  with margin.
+- `find_blocked_band` candidates are sorted for deterministic behavior.
+
+## Known limitations
+
+See [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md). Key points:
+
+- **Hard autopilot obstacle density** is below original 3bc687a target (0.516 vs
+  ~1.05 on-screen avg; target 0.8-1.2) after safety-necessary margin+horizon.
+  Safety rules were not weakened.
+- **Speed** is reduced by horizon 3600; DrivingEnv hard autopilot is below 1500
+  steps/s target in this environment.
+- **`test_no_popping.py --full`** is slower than pre-fix; run in background.
 
 ## Part 1/2 compatibility / changes
 
-Part 1/2 APIs were kept intact. Changes made:
+Part 1/2/3 public APIs kept intact. Notable changes on this branch:
 
-- `env/config.py`: extended with Part 2 level configs and Part 3 sensor/env constants (`NUM_RAYS`, `RAY_ANGLES_DEG`, `RAY_MAX_RANGE`, `MAX_EPISODE_STEPS`, placeholder reward constants). No existing constant renamed or removed.
-- `env/game_core.py`: added optional `level`, Part 2 managers, `set_level`, `get_all_obstacle_rects`, extra info keys; legacy Part 1 obstacle helpers preserved. No Part 3 behavior change to step/reset semantics.
-- `play.py`: added Part 2 level/HUD and Part 3 `--show-rays` debug drawing.
-- `benchmark_headless.py`: added `--level`.
-- `env/__init__.py`: exports Part 2/3 classes.
-
-## Known limitations / handoff notes
-
-- The traffic-light stop line uses the player front bumper crossing the line.
-  `distance_to_stop_line` is `player_front_y - stop_line_y` (positive when the
-  line is ahead on screen, negative after passing).
-- The runtime safe-path guard removes objects when relative traffic motion closes
-  a band. This preserves the invariant but can occasionally remove a visible car
-  off-screen; Part 3 sensors clip rects to `y >= 0` and cap ray range to avoid
-  seeing above-screen objects.
-- Traffic spawn is intentionally conservative when the player is moving so cars
-  approach; with the player stopped, spawning uses normal world speeds.
-- `DrivingEnv` reward is a TEMPORARY placeholder; Part 4 must replace it via the
-  `reward_fn` hook.
-- `rgb_array` rendering is supported via an offscreen pygame Surface (cheap), but
-  it is not as optimized as a dedicated rendering backend.
-- Gymnasium `check_env` passes; stable-baselines3 was not installed in this
-  environment so the SB3 smoke test was skipped.
+- `env/config.py`: `SPAWN_HORIZON_STEPS=3600`; spawn tuning params; no renamed/removed existing constants.
+- `env/traffic.py`: predictive spawn safety, optional rejection reason, deterministic sorted band candidates.
+- `env/obstacles.py`: spawn reason counters and on-screen step tracking.
+- `env/game_core.py`: predictive safe-path guard; above-screen-only removal.
+- `env/driving_env.py`: HUD font init guard for headless rgb_array/human render.
+- `play.py`: `--level`, `--seed`, `--show-rays`.
+- `benchmark_headless.py`: `--level`, `--policy`.
+- Tests: `test_part1.py`, hardened `test_no_popping.py`, `run_all_tests.py`.
