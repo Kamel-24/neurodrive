@@ -21,9 +21,11 @@ from .config import (
     OBSTACLE_BORDER_COLOR,
     OBSTACLE_BORDER_WIDTH,
     OBSTACLE_COLOR,
+    OBSTACLE_DESPAWN_MARGIN,
     SAFE_PATH_MAX_REMOVALS,
     SCREEN_HEIGHT,
     SCREEN_WIDTH,
+    TRAFFIC_DESPAWN_MARGIN,
     LevelConfig,
     get_level_config,
 )
@@ -92,6 +94,7 @@ class Simulation:
         self.stopped_properly: bool = False
         self.done: bool = False
         self.safe_path_removals: int = 0
+        self.visible_safe_path_removals: int = 0
 
         self.reset(seed=seed)
 
@@ -146,6 +149,7 @@ class Simulation:
         self.stopped_properly = False
         self.done = False
         self.safe_path_removals = 0
+        self.visible_safe_path_removals = 0
         return self._info()
 
     def step(self, action_or_inputs: ActionInput) -> Info:
@@ -172,12 +176,14 @@ class Simulation:
         self.traffic.update(
             DT,
             self.car.speed,
-            self.obstacle_manager.get_rects() + self.obstacles,
+            self.obstacles,
+            other_obstacles=self.obstacle_manager.obstacles,
         )
         self.obstacle_manager.update(
             DT,
             self.car.speed,
-            self.traffic.get_rects() + self.obstacles,
+            self.obstacles,
+            traffic_cars=self.traffic.cars,
         )
         self.traffic_light.update(DT, self.car.speed, player_front_y)
 
@@ -187,6 +193,9 @@ class Simulation:
         )
         self.off_road = self.road.is_off_road(player_rect)
         self._enforce_safe_path()
+        self.visible_safe_path_removals = (
+            self.traffic.visible_removals + self.obstacle_manager.visible_removals
+        )
         self.red_violation = self.traffic_light.red_violation
         self.stopped_properly = self.traffic_light.stopped_properly
         self.done = self.collision or self.off_road
@@ -217,15 +226,23 @@ class Simulation:
         )
 
     def _enforce_safe_path(self) -> None:
-        """Remove traffic if relative speeds close every lane in a band.
+        """Last-resort guard: never remove objects visible on screen.
 
-        Spawn-time checks prevent most unsafe bands. This is the documented
-        last-resort invariant keeper for moving traffic.
+        Spawn-time checks and traffic speed adaptation should prevent visible
+        full-lane blocks. If a block still forms above the screen, remove only
+        objects whose rect is completely above the visible screen.
         """
         for _ in range(SAFE_PATH_MAX_REMOVALS):
-            rects = self.get_all_obstacle_rects()
+            rects = []
+            lanes = []
+            for car in self.traffic.cars:
+                rects.append(car.get_rect())
+                lanes.append(car.lane)
+            for ob in self.obstacle_manager.obstacles:
+                rects.append(ob.get_rect())
+                lanes.append(ob.lane)
             band = find_blocked_band(
-                self.road, rects, self.level["safe_band_height"]
+                self.road, rects, self.level["safe_band_height"], lanes=lanes
             )
             if band is None:
                 return
@@ -234,7 +251,9 @@ class Simulation:
             traffic_candidates = [
                 car
                 for car in self.traffic.cars
-                if band_top <= car.y <= band_bottom
+                if car.get_rect().bottom > band_top
+                and car.get_rect().top < band_bottom
+                and car.get_rect().bottom <= 0
             ]
             if traffic_candidates:
                 self.traffic.remove_car(max(traffic_candidates, key=lambda c: c.y))
@@ -244,7 +263,9 @@ class Simulation:
             obstacle_candidates = [
                 obstacle
                 for obstacle in self.obstacle_manager.obstacles
-                if band_top <= obstacle.y <= band_bottom
+                if obstacle.get_rect().bottom > band_top
+                and obstacle.get_rect().top < band_bottom
+                and obstacle.get_rect().bottom <= 0
             ]
             if obstacle_candidates:
                 self.obstacle_manager.remove_obstacle(

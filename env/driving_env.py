@@ -241,6 +241,8 @@ class DrivingEnv(gym.Env[np.ndarray, int]):
         return self.sim.screen
 
     def _draw_hud(self, surface: pygame.Surface) -> None:
+        if not pygame.font.get_init():
+            pygame.font.init()
         font = pygame.font.Font(None, HUD_FONT_SIZE)
         lines = [
             f"Step: {self.steps}/{MAX_EPISODE_STEPS}",

@@ -11,9 +11,16 @@ stable-baselines3 is installed.
 
 from __future__ import annotations
 
+import argparse
 import os
 import sys
 import time
+
+_parser = argparse.ArgumentParser()
+_parser.add_argument("--quick", action="store_true", default=True)
+_parser.add_argument("--full", action="store_true")
+_ARGS = _parser.parse_known_args()[0]
+QUICK = not _ARGS.full
 
 os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
 os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
@@ -46,6 +53,7 @@ def assert_close(actual: float, expected: float, tol: float = 1e-4, msg: str = "
 # ---------------------------------------------------------------------------
 
 def test_check_env() -> None:
+    print("RUN test_check_env", flush=True)
     from gymnasium.utils.env_checker import check_env
 
     for level in LEVELS:
@@ -62,6 +70,7 @@ def test_check_env() -> None:
 # ---------------------------------------------------------------------------
 
 def test_observation_space() -> None:
+    print("RUN test_observation_space", flush=True)
     for level in LEVELS:
         env = DrivingEnv(level=level, render_mode=None, seed=123)
         obs, info = env.reset(seed=123)
@@ -69,7 +78,7 @@ def test_observation_space() -> None:
         assert obs.dtype == np.float32, obs.dtype
         assert np.all(obs >= 0.0) and np.all(obs <= 1.0), obs
         rng = np.random.default_rng(321)
-        for _ in range(20_000):
+        for _ in range(3000 if QUICK else 20_000):
             action = int(rng.integers(0, NUM_ACTIONS))
             obs, reward, terminated, truncated, info = env.step(action)
             assert obs.shape == (11,)
@@ -89,6 +98,7 @@ def test_observation_space() -> None:
 # ---------------------------------------------------------------------------
 
 def test_sensor_correctness() -> None:
+    print("RUN test_sensor_correctness", flush=True)
     road = Road()
     sensor = RaySensor()
     ox = road.lane_center_x(1)
@@ -155,12 +165,13 @@ def test_sensor_correctness() -> None:
 # ---------------------------------------------------------------------------
 
 def test_light_observation() -> None:
+    print("RUN test_light_observation", flush=True)
     env = DrivingEnv(level="hard", render_mode=None, seed=0)
     obs, info = env.reset(seed=0)
     # Drive forward to see light changes; also directly inspect env.sim
     seen_values = set()
     seen_no_light = False
-    for _ in range(1500):
+    for _ in range(500 if QUICK else 1500):
         obs, _, terminated, truncated, info = env.step(5)  # stay+accelerate
         light_idx = NUM_RAYS + 2
         stop_idx = NUM_RAYS + 3
@@ -230,8 +241,10 @@ def run_policy(env: DrivingEnv, policy, episodes: int, seed: int = 0):
 
 
 def test_policies() -> None:
+    print("RUN test_policies", flush=True)
     for level in LEVELS:
-        for policy, episodes in [("random", 120), ("straight", 120), ("scripted", 120)]:
+        eps = 3 if QUICK else 120
+        for policy, episodes in [("random", eps), ("straight", eps), ("scripted", eps)]:
             env = DrivingEnv(level=level, render_mode=None, seed=0)
             try:
                 stats = run_policy(env, policy, episodes=episodes, seed=0)
@@ -247,11 +260,12 @@ def test_policies() -> None:
 # ---------------------------------------------------------------------------
 
 def test_termination_semantics() -> None:
+    print("RUN test_termination_semantics", flush=True)
     # Collision/termination via straight accelerate in medium should terminate.
     env = DrivingEnv(level="medium", render_mode=None, seed=0)
     obs, info = env.reset(seed=0)
     saw_terminated = False
-    for _ in range(5000):
+    for _ in range(1000 if QUICK else 5000):
         obs, reward, terminated, truncated, info = env.step(5)
         if terminated:
             assert truncated is False
@@ -288,6 +302,7 @@ def test_termination_semantics() -> None:
 # ---------------------------------------------------------------------------
 
 def test_determinism() -> None:
+    print("RUN test_determinism", flush=True)
     for level in LEVELS:
         e1 = DrivingEnv(level=level, render_mode=None, seed=42)
         e2 = DrivingEnv(level=level, render_mode=None, seed=42)
@@ -295,7 +310,7 @@ def test_determinism() -> None:
         o2, i2 = e2.reset(seed=42)
         assert np.array_equal(o1, o2)
         rng = np.random.default_rng(123)
-        for step_i in range(3000):
+        for step_i in range(1000 if QUICK else 3000):
             a = int(rng.integers(0, NUM_ACTIONS))
             r1 = e1.step(a)
             r2 = e2.step(a)
@@ -336,12 +351,13 @@ def test_determinism() -> None:
 # ---------------------------------------------------------------------------
 
 def test_reward_hook() -> None:
+    print("RUN test_reward_hook", flush=True)
     def constant_reward(prev, info, action, terminated):
         return 3.14
 
     env = DrivingEnv(level="easy", render_mode=None, seed=0, reward_fn=constant_reward)
     env.reset(seed=0)
-    for _ in range(20):
+    for _ in range(10 if QUICK else 20):
         _, reward, term, trunc, _ = env.step(4)
         assert abs(reward - 3.14) < 1e-6
         if term or trunc:
@@ -361,10 +377,11 @@ def test_reward_hook() -> None:
 # ---------------------------------------------------------------------------
 
 def test_headless() -> None:
+    print("RUN test_headless", flush=True)
     # Run in subprocess-like isolation of env vars already set at module top.
     env = DrivingEnv(level="hard", render_mode=None, seed=0)
     env.reset(seed=0)
-    for _ in range(100):
+    for _ in range(50 if QUICK else 100):
         env.step(5)
     assert pygame.display.get_init() is False or env.sim.screen is None
     env.close()
@@ -376,6 +393,10 @@ def test_headless() -> None:
 # ---------------------------------------------------------------------------
 
 def test_sb3_smoke() -> None:
+    print("RUN test_sb3_smoke", flush=True)
+    if QUICK:
+        print("sb3 smoke: skipped in quick mode")
+        return
     try:
         from stable_baselines3 import DQN, PPO
         from stable_baselines3.common.vec_env import DummyVecEnv, SubprocVecEnv
@@ -385,13 +406,13 @@ def test_sb3_smoke() -> None:
 
     env = DrivingEnv(level="easy", render_mode=None, seed=0)
     model = PPO("MlpPolicy", env, verbose=0, device="cpu")
-    model.learn(total_timesteps=5000)
+    model.learn(total_timesteps=1000 if QUICK else 5000)
     env.close()
     print("sb3 PPO smoke: ok")
 
     env = DrivingEnv(level="easy", render_mode=None, seed=0)
     model = DQN("MlpPolicy", env, verbose=0, device="cpu", learning_starts=100)
-    model.learn(total_timesteps=5000)
+    model.learn(total_timesteps=1000 if QUICK else 5000)
     env.close()
     print("sb3 DQN smoke: ok")
 
@@ -402,7 +423,7 @@ def test_sb3_smoke() -> None:
 
     vec = DummyVecEnv([make_env(i) for i in range(4)])
     model = PPO("MlpPolicy", vec, verbose=0, device="cpu")
-    model.learn(total_timesteps=2000)
+    model.learn(total_timesteps=500 if QUICK else 2000)
     vec.close()
     print("sb3 DummyVecEnv smoke: ok")
 
@@ -410,7 +431,7 @@ def test_sb3_smoke() -> None:
     try:
         vec = SubprocVecEnv([make_env(i) for i in range(4)])
         model = PPO("MlpPolicy", vec, verbose=0, device="cpu")
-        model.learn(total_timesteps=2000)
+        model.learn(total_timesteps=500 if QUICK else 2000)
         vec.close()
         print("sb3 SubprocVecEnv smoke: ok")
     except Exception as e:
@@ -422,11 +443,12 @@ def test_sb3_smoke() -> None:
 # ---------------------------------------------------------------------------
 
 def test_speed() -> None:
+    print("RUN test_speed", flush=True)
     for level in LEVELS:
         env = DrivingEnv(level=level, render_mode=None, seed=0)
         obs, _ = env.reset(seed=0)
         rng = np.random.default_rng(0)
-        n = 50_000
+        n = 2000 if QUICK else 50_000
         t0 = time.perf_counter()
         for _ in range(n):
             a = int(rng.integers(0, NUM_ACTIONS))

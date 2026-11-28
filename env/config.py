@@ -116,8 +116,14 @@ TRAFFIC_FOLLOW_GAP: float = 22.0
 TRAFFIC_MIN_APPROACH_SPEED: float = 12.0
 
 # Shared spawning / safe-path settings.
-SPAWN_MAX_ATTEMPTS: int = 30
-SPAWN_RETRY_STEPS: int = 5
+SPAWN_MAX_ATTEMPTS: int = 25
+SPAWN_RETRY_STEPS: int = 2
+# Predictive spawn safety horizon. At the slowest realistic player speed
+# (~40 px/s), an object needs ~ (SCREEN_HEIGHT + 2*SPAWN_MARGIN) / 40 / DT
+# ~= 1500 steps to cross the relevant region. Use a long horizon so that
+# slow-player/stop-go convergence is caught. The grid check is vectorized;
+# 3600 steps (60s at 60Hz) covers worst-case on-screen coexistence.
+SPAWN_HORIZON_STEPS: int = 3600
 SAFE_PATH_MAX_REMOVALS: int = 4
 
 # ---------------------------------------------------------------------------
@@ -255,14 +261,14 @@ LEVELS: dict[str, LevelConfig] = {
         "traffic": {
             "enabled": True,
             "max_cars": 6,
-            "spawn_interval_steps": (60, 110),
+            "spawn_interval_steps": (35, 75),
             "speed_range": (70.0, 180.0),
             "truck_probability": 0.20,
             "truck_speed_factor": 0.75,
         },
         "obstacles": {
             "enabled": True,
-            "spawn_interval_steps": (120, 200),
+            "spawn_interval_steps": (60, 110),
             "type_weights": {"cone": 0.4, "box": 0.4, "stopped_car": 0.2},
         },
         "traffic_light": {
