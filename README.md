@@ -8,6 +8,46 @@ Traffic Light)**, and **Part 3 (Sensors and Gymnasium Environment)** are
 implemented. Parts 4-5 (reward tuning, PPO/DQN training, evaluation) are not
 implemented yet.
 
+## Project status and roadmap
+
+### Current focus
+
+The simulator (Parts 1 to 3) is implemented and verified. We are stabilizing and will start Part 4 (reward and PPO training) on the EASY level only. Part 4 and Part 5 are NOT implemented yet in this repository. Medium and Hard are playable and pass the safety tests run so far, but they are too slow for practical training and have the open items below.
+
+### Status
+
+| Area | Status | Notes |
+|---|---|---|
+| Part 1 (engine/physics) | Done and verified | `test_part1.py` PASS. |
+| Part 2 (traffic/obstacles/light) | Done and verified | `test_part2.py` passes when run separately; see TODO for runtime. |
+| Part 3 (sensors/Gymnasium env) | Done and verified | `check_env` PASS on easy/medium/hard; determinism checks PASS. |
+| Part 4 (reward/training) | Not started | Planned on Easy first. Not part of this commit. |
+| Part 5 (evaluation) | Not started | Planned after Part 4. Not part of this commit. |
+| Easy level | Ready for training | `check_env`, determinism, and SB3 PPO/DQN smoke tests passed (PPO 11.2s, DQN 21.3s for 5000 steps). |
+| Medium level | Works, slow, see TODO | Playable/safety-tested so far; too slow for practical training. |
+| Hard level | Works, slow, fewer obstacles than original, see TODO | Playable/safety-tested so far; speed and density limitations below. |
+
+### Next step: Part 4 on Easy only (planned, not in this commit)
+
+- Add a reward function with all constants in one file (`train/reward.py`).
+- Add a PPO training script with CSV logging and checkpoints.
+- Add a quick evaluation table comparing the trained model against a random policy and an always-accelerate policy (to detect reward hacking such as standing still or zigzagging).
+- Add a script to watch the model with sensor rays drawn.
+- Only after Easy works, continue the curriculum to Medium and Hard with `--load`.
+
+This plan is documented only; no Part 4/5 code is included in this commit.
+
+### TODO before training on Medium and Hard
+
+1. **Speed**: The predictive spawn check dominates (about 83% of `DrivingEnv.step` time on Hard, horizon `SPAWN_HORIZON_STEPS=3600`). Measured about 301 steps/s on Hard with the autopilot policy (cProfile, 3000 steps). SB3 smoke tests of 5,000 PPO steps took about 11.2 s (Easy), 101.8 s (Medium), 222.6 s (Hard). Planned fix: replace the numpy step-grid horizon check by exact analytic interval (event) math, because motion is linear with constant world speeds and the cost then does not grow with the horizon. Requirements: identical accept/reject decisions to the step-by-step reference (keep the reference as a test helper), same safety, target at least 1,500 steps/s on Hard with the autopilot.
+2. **Hard obstacle density**: Autopilot average obstacles on screen 0.516 versus 1.054 in original commit `3bc687a` (target 0.8 to 1.2); average cars 2.376 versus 1.437 (seed 0, 20000 steps, count from step 30 after reset). Caused by the conservative 1px floor-shift margin plus the long horizon. Options: exact two-shift floor check proven at least as safe as the margin (with a test), or spawn parameter tuning without weakening safety.
+3. **Test runtime**: `test_no_popping --full` is very long with horizon 3600. `test_part2.py` exceeded 120 s inside `run_all_tests.py` (timeout raised to 300 s in the runner). Speed work in (1) should fix this.
+4. **Verification items not confirmed at the time of this commit** (from logs checked in this task; do not treat as PASS): full no-popping run (`/tmp/opencode/nopop_full.log` - in progress, no final exit 0); full no-visible-disappear run (`/tmp/opencode/nvd_full.log` - in progress, no final exit 0); SB3 smoke on Hard DQN and SubprocVecEnv (`/tmp/opencode/d8_sb3_2.log` - hard PPO shown, hard DQN/SubprocVecEnv not confirmed); observation checks at 50k steps per level (`/tmp/opencode/d4_obs.log` - easy/medium 10k sanity ok, hard/50k not confirmed); policy and red-light behaviour table on Medium and Hard (`/tmp/opencode/d5_policy.log` - easy only, no DONE); speed table for Medium and Hard (`/tmp/opencode/d9.log` - easy only, medium/hard not confirmed); `run_all_tests.py --quick` (`/tmp/opencode/run_all_quick.log` - timeouts/incomplete, no final summary); fresh virtual environment install from `requirements.txt` (not executed).
+5. **Part 5 evaluation baseline note**: A uniformly random policy keeps the car almost stopped (about 4.45 px/s), so its results can look misleading (no collisions, tiny distance). The evaluation table must also include an always-accelerate or autopilot baseline and explain this.
+6. **Curriculum training time** depends on (1); estimate training time again after the speed fix before starting Medium and Hard.
+
+Details: [`KNOWN_LIMITATIONS.md`](KNOWN_LIMITATIONS.md), [`DECISIONS.md`](DECISIONS.md), [`REPORT_SIMULATOR.md`](REPORT_SIMULATOR.md).
+
 ## Project layout
 
 ```text

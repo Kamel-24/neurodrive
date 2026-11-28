@@ -15,3 +15,21 @@
 
 ## 3. test_no_popping --full runtime
 - With horizon 3600, `test_no_popping.py --full` is significantly slower than the pre-fix 282s run. It should be run in background with a log.
+- `test_part2.py` exceeded 120 s inside `run_all_tests.py` with horizon 3600; the runner timeout was raised to 300 s. Speed work in limitation 2 should reduce test runtime.
+
+## 4. Verification items not confirmed at time of this doc update
+- The following were checked from existing logs in this session and are **not confirmed** as finished PASS unless the log shows a final successful exit/summary:
+  - Full no-popping: `/tmp/opencode/nopop_full.log` - in progress, no final exit 0.
+  - Full no-visible-disappear: `/tmp/opencode/nvd_full.log` - in progress, no final exit 0.
+  - SB3 smoke on Hard DQN and SubprocVecEnv: `/tmp/opencode/d8_sb3_2.log` - hard PPO shown, hard DQN/SubprocVecEnv not confirmed.
+  - Observation checks at 50k steps per level/policy: `/tmp/opencode/d4_obs.log` - easy/medium 10k sanity ok, hard/50k not confirmed.
+  - Policy and red-light behaviour table on Medium and Hard: `/tmp/opencode/d5_policy.log` - easy only, no DONE.
+  - Speed table for Medium and Hard: `/tmp/opencode/d9.log` - easy only, medium/hard not confirmed.
+  - `run_all_tests.py --quick`: `/tmp/opencode/run_all_quick.log` - timeouts/incomplete, no final summary.
+  - Fresh virtual environment install from `requirements.txt`: not executed.
+
+## 5. Part 5 evaluation baseline note
+- A uniformly random policy keeps the car almost stopped (about 4.45 px/s), so its results can look misleading (no collisions, tiny distance). The Part 5 evaluation table must also include an always-accelerate or autopilot baseline and explain this.
+
+## 6. Curriculum training time
+- Curriculum training time depends on limitation 2 (speed/horizon cost). Estimate training time again after the speed fix before starting Medium and Hard.
