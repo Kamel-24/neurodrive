@@ -34,12 +34,48 @@ neurodrive/
 └── README.md
 ```
 
-## Setup
+## Installation
+
+### Requirements
+
+- **Python**: 3.10+ (tested with Python 3.13)
+- **OS**: Linux/macOS/Windows (manual play needs a display; headless training/benchmarks do not)
+- **Python packages** (from `requirements.txt`):
+
+```text
+pygame>=2.5.0
+numpy>=1.24.0
+gymnasium>=0.29.0
+stable-baselines3>=2.2.0
+matplotlib>=3.7.0
+pandas>=2.0.0
+tensorboard>=2.14.0
+```
+
+Parts 1-3 only need `pygame`, `numpy`, and `gymnasium`. The remaining packages are for planned Parts 4-5 (training/evaluation).
+
+### Install from GitHub
 
 ```bash
-python -m venv .venv
-source .venv/bin/activate
+git clone https://github.com/Kamel-24/neurodrive.git
+cd neurodrive
+
+# Create and activate a virtual environment (recommended)
+python3 -m venv .venv
+source .venv/bin/activate        # Linux/macOS
+# .venv\Scripts\activate         # Windows
+
+# Install dependencies
+pip install --upgrade pip
 pip install -r requirements.txt
+```
+
+### Verify installation
+
+```bash
+python3 test_part2.py
+python3 test_part3.py
+python3 play.py --level easy --seed 0
 ```
 
 ## Run
