@@ -120,9 +120,10 @@ SPAWN_MAX_ATTEMPTS: int = 20
 SPAWN_RETRY_STEPS: int = 3
 # Predictive spawn safety horizon. At the slowest realistic player speed
 # (~40 px/s), an object needs ~ (SCREEN_HEIGHT + 2*SPAWN_MARGIN) / 40 / DT
-# ~= 1500 steps to cross the relevant region. 1800 steps (30s at 60Hz) gives
-# margin and keeps spawn-time checks independent of player speed.
-SPAWN_HORIZON_STEPS: int = 600
+# ~= 1500 steps to cross the relevant region. Use a long horizon so that
+# slow-player/stop-go convergence is caught. The grid check is vectorized;
+# 3600 steps (60s at 60Hz) covers worst-case on-screen coexistence.
+SPAWN_HORIZON_STEPS: int = 3600
 SAFE_PATH_MAX_REMOVALS: int = 4
 
 # ---------------------------------------------------------------------------

@@ -111,7 +111,7 @@ def find_blocked_band(
         candidates.add(float(r.top - band_height / 2.0))
         candidates.add(float(r.bottom - band_height / 2.0))
     nlanes = road.num_lanes
-    for band_top in candidates:
+    for band_top in sorted(candidates):
         band_bottom = band_top + band_height
         blocked: set[int] = set()
         for i in range(n):
