@@ -175,6 +175,21 @@ LIGHT_YELLOW_COLOR: tuple[int, int, int] = (250, 200, 40)
 LIGHT_RED_COLOR: tuple[int, int, int] = (245, 55, 55)
 
 # ---------------------------------------------------------------------------
+# Part 3: sensors / Gymnasium env
+# ---------------------------------------------------------------------------
+NUM_RAYS: int = 7
+RAY_ANGLES_DEG: tuple[float, ...] = (-90.0, -60.0, -30.0, 0.0, 30.0, 60.0, 90.0)
+# Capped so rays do not "see" above the visible screen. The runtime safe-path
+# guard may remove objects above y=0; rects are also clipped to the screen area
+# before ray tests. 580 px covers from the player to near the top edge.
+RAY_MAX_RANGE: float = 580.0
+MAX_EPISODE_STEPS: int = 2000
+
+# Temporary placeholder reward (Part 4 replaces via DrivingEnv reward_fn hook).
+PLACEHOLDER_SPEED_REWARD_SCALE: float = 0.1
+PLACEHOLDER_COLLISION_PENALTY: float = -10.0
+
+# ---------------------------------------------------------------------------
 # Level definitions
 # ---------------------------------------------------------------------------
 class TrafficLevel(TypedDict):

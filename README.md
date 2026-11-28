@@ -3,10 +3,10 @@
 A 2D top-down highway driving simulator designed as a Gymnasium +
 Stable-Baselines3 reinforcement-learning environment.
 
-**Part 1 (Game Engine and Physics)** and **Part 2 (Traffic, Obstacles, and
-Traffic Light)** are implemented. Parts 3-5 (sensors, Gymnasium env, rewards,
-training, evaluation) are intentionally not implemented yet, but the public API
-is designed so they can be added without changing the engine.
+**Part 1 (Game Engine and Physics)**, **Part 2 (Traffic, Obstacles, and
+Traffic Light)**, and **Part 3 (Sensors and Gymnasium Environment)** are
+implemented. Parts 4-5 (reward tuning, PPO/DQN training, evaluation) are not
+implemented yet.
 
 ## Project layout
 
@@ -20,14 +20,16 @@ neurodrive/
 │   ├── game_core.py       # Part 1/2: fixed-timestep Simulation
 │   ├── traffic.py         # Part 2: traffic cars + spawn/safe-path helpers
 │   ├── obstacles.py       # Part 2: static obstacles
-│   └── traffic_light.py   # Part 2: traffic light state machine
+│   ├── traffic_light.py   # Part 2: traffic light state machine
+│   ├── sensors.py         # Part 3: 7-ray sensor
+│   └── driving_env.py     # Part 3: Gymnasium DrivingEnv
 ├── train/                 # Part 4/5 placeholder package
 ├── eval/                  # Part 5 placeholder package
 ├── models/  logs/  results/
-├── play.py                # manual keyboard driving
+├── play.py                # manual keyboard driving (--show-rays)
 ├── benchmark_headless.py  # headless steps/sec benchmark
-├── test_part1.py
 ├── test_part2.py
+├── test_part3.py
 ├── requirements.txt
 └── README.md
 ```
@@ -49,6 +51,7 @@ python play.py --level easy
 python play.py --level medium
 python play.py --level hard
 python play.py --level hard --seed 42
+python play.py --level hard --show-rays
 ```
 
 Controls:
@@ -71,8 +74,8 @@ python benchmark_headless.py --steps 100000 --level hard
 Tests:
 
 ```bash
-python test_part1.py
 python test_part2.py
+python test_part3.py
 ```
 
 ## Levels
@@ -260,6 +263,98 @@ ensures there is at least one lane not occupied in every checked vertical band.
 Legacy extra `Simulation.obstacles` rectangles are included in collision/safety
 checks but are not spawned by the Part 2 managers.
 
+## Part 3: Sensors and Gymnasium Environment
+
+### DrivingEnv usage
+
+```python
+from env.driving_env import DrivingEnv
+
+env = DrivingEnv(level="hard", render_mode=None, seed=0)
+obs, info = env.reset(seed=0)
+obs, reward, terminated, truncated, info = env.step(5)  # Discrete(9)
+env.close()
+```
+
+Constructor: `DrivingEnv(level="easy", render_mode=None, seed=0, reward_fn=None)`.
+`render_mode` supports `None` (headless), `"human"` (pygame window), and
+`"rgb_array"` (returns `(H, W, 3)` uint8 frame; cheap offscreen surface).
+
+### Observation space
+
+`Box(low=0.0, high=1.0, shape=(11,), dtype=np.float32)` — frozen layout:
+
+| Index | Name | Range | Meaning |
+|---:|---|---:|---|
+| 0..6 | `ray_0..ray_6` | [0,1] | Normalized ray distance at angles -90,-60,-30,0,30,60,90 deg; 0 = touching, 1 = nothing within range |
+| 7 | `speed` | [0,1] | `car.speed / MAX_SPEED` |
+| 8 | `lane` | [0,1] | `car.normalized_lane` (0 leftmost lane center, 1 rightmost) |
+| 9 | `light` | {0,0.5,1} | `traffic_light.light_value`: 0 green/none, 0.5 yellow, 1 red |
+| 10 | `stop_dist` | [0,1] | `traffic_light.normalized_stop_distance(player_front_y)`; 1 if no light or passed |
+
+### Action space
+
+`Discrete(9)`, `action = steer * 3 + speed`:
+
+| steer | meaning | speed | meaning |
+|---:|---|---:|---|
+| 0 | left | 0 | brake |
+| 1 | stay | 1 | hold |
+| 2 | right | 2 | accelerate |
+
+### Ray convention and range
+
+- Angles: 0° = straight ahead (up screen, negative y), negative = left, positive = right, -90° left, +90° right.
+- Direction: `dx = sin(a)`, `dy = -cos(a)`.
+- Origin: player rect center (`car.x, car.y`).
+- Range: `RAY_MAX_RANGE = 580` px (config). Rects are clipped to the visible screen (`y >= 0`) before ray tests so rays never see objects above the top of the screen, where the runtime safe-path guard may remove cars.
+- Hits: nearest of traffic/obstacle rects (`Simulation.get_all_obstacle_rects()`) or road left/right edge lines. Normalized by `RAY_MAX_RANGE`, clipped to [0,1].
+
+### Termination / truncation
+
+- `terminated = True` on collision or off-road (`done = collision or off_road`), same as Simulation.
+- `truncated = True` when `steps >= MAX_EPISODE_STEPS` (default 2000, config) and not terminated.
+- If both would occur, `terminated` takes priority.
+- After `terminated` or `truncated`, `step()` raises `RuntimeError` until `reset()` is called.
+
+### Reset seeding
+
+`reset(seed=None, options=None)` calls `super().reset(seed=seed)`. If `seed` is provided, the Simulation and episode RNG are reseeded with it. If `seed` is `None`, the env uses its own seeded episode RNG so consecutive episodes differ but are reproducible from the constructor seed.
+
+### Reward hook
+
+```python
+RewardFn = Callable[[dict, dict, int, bool], float]
+# reward_fn(prev_info, info, action, terminated) -> float
+```
+
+`DrivingEnv(..., reward_fn=None)`. If `None`, uses a TEMPORARY placeholder:
+`+PLACEHOLDER_SPEED_REWARD_SCALE * speed/MAX_SPEED` per step, and
+`PLACEHOLDER_COLLISION_PENALTY` on collision/off-road. Part 4 should pass a
+reward function from `train/reward.py` without editing `driving_env.py`.
+
+`info` passed to the hook includes contract keys and extras: `collision`,
+`off_road`, `red_violation`, `stopped_properly`, `speed`, `distance`, `light`,
+`lane`, `target_lane`, `done`, `steps`, `terminated`, `truncated`,
+`road_free`.
+
+### DrivingEnv info dict
+
+Contract keys: `collision`, `red_violation`, `distance`, `speed`, `light`.
+Extra keys: `off_road`, `lane`, `target_lane`, `done`, `stopped_properly`,
+`steps`, `terminated`, `truncated`, `road_free`, `is_success`.
+
+### Part 3 performance
+
+Measured by `test_part3.py` on this machine (headless DrivingEnv.step, includes
+sensors, 50k steps/level, random actions, resets on done):
+
+| Level | Steps/sec |
+|---|---:|
+| Easy | ~15,305 |
+| Medium | ~8,628 |
+| Hard | ~8,597 |
+
 ## Benchmarks
 
 Measured on this machine with `python benchmark_headless.py --steps 100000 --level ...`
@@ -271,19 +366,15 @@ Measured on this machine with `python benchmark_headless.py --steps 100000 --lev
 | Medium | ~18,600 | 0 | 159 |
 | Hard | ~18,100 | 0 | 133 |
 
-## Part 1 compatibility / changes
+## Part 1/2 compatibility / changes
 
-Part 1 APIs were kept intact. The small changes made for Part 2 are:
+Part 1/2 APIs were kept intact. Changes made:
 
-- `env/config.py`: extended with level configs, traffic/obstacle/light
-  constants, and `get_level_config`; no Part 1 constant renamed or removed.
-- `env/game_core.py`: `Simulation` gained optional `level` argument (default
-  `"easy"`), Part 2 managers, `set_level`, `get_all_obstacle_rects`, and extra
-  info keys. Existing Part 1 methods/keys/behavior remain.
-- `play.py`: replaced temporary Part 1 rectangles with real Part 2 managers and
-  added `--level`, `--seed`, level switching, and light/violation HUD.
+- `env/config.py`: extended with Part 2 level configs and Part 3 sensor/env constants (`NUM_RAYS`, `RAY_ANGLES_DEG`, `RAY_MAX_RANGE`, `MAX_EPISODE_STEPS`, placeholder reward constants). No existing constant renamed or removed.
+- `env/game_core.py`: added optional `level`, Part 2 managers, `set_level`, `get_all_obstacle_rects`, extra info keys; legacy Part 1 obstacle helpers preserved. No Part 3 behavior change to step/reset semantics.
+- `play.py`: added Part 2 level/HUD and Part 3 `--show-rays` debug drawing.
 - `benchmark_headless.py`: added `--level`.
-- `env/__init__.py`: exports new Part 2 classes.
+- `env/__init__.py`: exports Part 2/3 classes.
 
 ## Known limitations / handoff notes
 
@@ -291,8 +382,14 @@ Part 1 APIs were kept intact. The small changes made for Part 2 are:
   `distance_to_stop_line` is `player_front_y - stop_line_y` (positive when the
   line is ahead on screen, negative after passing).
 - The runtime safe-path guard removes objects when relative traffic motion closes
-  a band. This preserves the invariant but can occasionally remove a visible car.
+  a band. This preserves the invariant but can occasionally remove a visible car
+  off-screen; Part 3 sensors clip rects to `y >= 0` and cap ray range to avoid
+  seeing above-screen objects.
 - Traffic spawn is intentionally conservative when the player is moving so cars
-  approach from behind/ahead naturally; with the player stopped, spawning uses
-  normal world speeds.
-- No Gymnasium wrapper, sensors, reward, or training code yet (Parts 3-5).
+  approach; with the player stopped, spawning uses normal world speeds.
+- `DrivingEnv` reward is a TEMPORARY placeholder; Part 4 must replace it via the
+  `reward_fn` hook.
+- `rgb_array` rendering is supported via an offscreen pygame Surface (cheap), but
+  it is not as optimized as a dedicated rendering backend.
+- Gymnasium `check_env` passes; stable-baselines3 was not installed in this
+  environment so the SB3 smoke test was skipped.

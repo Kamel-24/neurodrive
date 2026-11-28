@@ -1,5 +1,5 @@
 # NeuroDrive dependencies (Python 3.10+)
-# Parts 1-2 need pygame + numpy; gymnasium/stable-baselines3/matplotlib/pandas/tensorboard are used by Parts 3-5.
+# Parts 1-3 need pygame + numpy + gymnasium; stable-baselines3/matplotlib/pandas/tensorboard are used by Parts 4-5.
 pygame>=2.5.0
 numpy>=1.24.0
 gymnasium>=0.29.0

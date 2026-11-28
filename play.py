@@ -47,6 +47,7 @@ from env.config import (
     VIOLATION_MESSAGE_STEPS,
 )
 from env.game_core import Simulation
+from env.sensors import RaySensor, draw_rays
 
 
 def _draw_text(
@@ -184,6 +185,11 @@ def parse_args() -> argparse.Namespace:
         default=0,
         help="random seed (default: 0)",
     )
+    parser.add_argument(
+        "--show-rays",
+        action="store_true",
+        help="draw Part 3 sensor rays",
+    )
     return parser.parse_args()
 
 
@@ -200,6 +206,7 @@ def main() -> None:
     clock = pygame.time.Clock()
     font = pygame.font.Font(None, HUD_FONT_SIZE)
     large_font = pygame.font.Font(None, HUD_LARGE_FONT_SIZE)
+    sensor = RaySensor() if args.show_rays else None
 
     level_keys = {
         pygame.K_1: "easy",
@@ -261,6 +268,13 @@ def main() -> None:
                     break
 
             sim.draw(sim.screen)
+            if sensor is not None:
+                distances = sensor.scan(
+                    sim.car.x, sim.car.y, sim.get_all_obstacle_rects(), sim.road
+                )
+                draw_rays(
+                    sim.screen, sim.car.x, sim.car.y, sensor.last_hits, distances
+                )
             _draw_hud(sim.screen, sim, font, large_font, violation_timer)
             pygame.display.flip()
     finally:
