@@ -39,7 +39,7 @@ from .config import (
     STOPPED_CAR_WINDOW_COLOR,
 )
 from .road import Road
-from .traffic import is_spawn_safe
+from .traffic import is_spawn_safe, is_spawn_safe_predictive
 
 OBSTACLE_SPECS: dict[str, tuple[int, int]] = {
     "cone": (CONE_WIDTH, CONE_HEIGHT),
@@ -150,6 +150,8 @@ class ObstacleManager:
         self.obstacles: list[Obstacle] = []
         self.rng = rng if rng is not None else np.random.default_rng()
         self._spawn_timer = 0
+        self.visible_removals = 0
+        self.spawn_rejections = 0
         self._types = list(self.settings["type_weights"])
         cumulative = np.cumsum(
             [self.settings["type_weights"][name] for name in self._types],
@@ -162,12 +164,15 @@ class ObstacleManager:
         self.rng = rng
         self.obstacles.clear()
         self._spawn_timer = 0
+        self.visible_removals = 0
+        self.spawn_rejections = 0
 
     def update(
         self,
         dt: float,
         player_speed: float,
         other_rects: Sequence[pygame.Rect] = (),
+        traffic_cars: Sequence[object] = (),
     ) -> None:
         """Move obstacles down, remove them, and spawn new ones."""
         if not self.enabled:
@@ -185,7 +190,7 @@ class ObstacleManager:
 
         self._spawn_timer -= 1
         if self._spawn_timer <= 0:
-            if self._try_spawn(other_rects):
+            if self._try_spawn(other_rects, traffic_cars):
                 low, high = self.settings["spawn_interval_steps"]
                 self._spawn_timer = int(self.rng.integers(low, high + 1))
             else:
@@ -206,39 +211,56 @@ class ObstacleManager:
             obstacle.draw(surface)
 
     def _remove_offscreen(self) -> None:
-        self.obstacles = [
-            obstacle
-            for obstacle in self.obstacles
-            if obstacle.get_rect().top <= SCREEN_HEIGHT + OBSTACLE_DESPAWN_MARGIN
-        ]
+        kept: list[Obstacle] = []
+        for obstacle in self.obstacles:
+            rect = obstacle.get_rect()
+            on_screen = (
+                rect.top <= SCREEN_HEIGHT + OBSTACLE_DESPAWN_MARGIN
+                and rect.bottom >= -OBSTACLE_DESPAWN_MARGIN
+            )
+            if on_screen:
+                kept.append(obstacle)
+            elif rect.bottom > 0 and rect.top < SCREEN_HEIGHT:
+                self.visible_removals += 1
+        self.obstacles = kept
 
-    def _try_spawn(self, other_rects: Sequence[pygame.Rect]) -> bool:
+    def _try_spawn(self, other_rects: Sequence[pygame.Rect], traffic_cars: Sequence[object] = ()) -> bool:
         types = self._types
         cumulative = self._cumulative
-        existing = self.get_rects() + list(other_rects)
+        external = list(other_rects)
 
         for _ in range(SPAWN_MAX_ATTEMPTS):
             pick = float(self.rng.random())
             obstacle_type = types[int(np.searchsorted(cumulative, pick, side="right"))]
             width, height = OBSTACLE_SPECS[obstacle_type]
             lane = int(self.rng.integers(0, self.road.num_lanes))
+            x = self.road.lane_center_x(lane)
             y = -height / 2.0 - OBSTACLE_SPAWN_MARGIN
-            if not is_spawn_safe(
+
+            existing_state: list[tuple[int, float, float, float, float, float]] = []
+            for ob in self.obstacles:
+                existing_state.append((ob.lane, ob.x, ob.y, float(ob.width), float(ob.height), 0.0))
+            for car in traffic_cars:
+                existing_state.append((car.lane, car.x, car.y, float(car.width), float(car.height), float(car.speed)))
+            for r in external:
+                existing_state.append((self.road.get_lane_from_x(r.centerx), float(r.centerx), float(r.centery), float(r.width), float(r.height), 0.0))
+
+            candidate = (lane, float(x), y, float(width), float(height), 0.0)
+            if not is_spawn_safe_predictive(
                 self.road,
-                lane,
-                y,
-                height,
-                existing,
+                candidate,
+                existing_state,
                 self.level["min_spawn_gap"],
                 self.level["safe_band_height"],
             ):
+                self.spawn_rejections += 1
                 continue
 
             self.obstacles.append(
                 Obstacle(
                     obstacle_type=obstacle_type,
                     lane=lane,
-                    x=self.road.lane_center_x(lane),
+                    x=x,
                     y=y,
                     width=width,
                     height=height,

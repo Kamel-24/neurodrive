@@ -74,7 +74,7 @@ def _draw_hud(
     large_font: pygame.font.Font,
     violation_timer: int,
 ) -> None:
-    line_count = 5
+    line_count = 6
     panel_height = HUD_PANEL_PADDING * 2 + HUD_LINE_HEIGHT * line_count
     panel = pygame.Rect(HUD_MARGIN, HUD_MARGIN, HUD_PANEL_WIDTH, panel_height)
     pygame.draw.rect(surface, HUD_BACKGROUND, panel)
@@ -126,6 +126,14 @@ def _draw_hud(
         font,
         light_color,
         (x, y + HUD_LINE_HEIGHT * 4),
+    )
+    visible_removals = getattr(sim, "visible_safe_path_removals", 0)
+    _draw_text(
+        surface,
+        f"Safe-path: {sim.safe_path_removals}  Visible: {visible_removals}",
+        font,
+        HUD_WARNING_COLOR if visible_removals else HUD_TEXT_COLOR,
+        (x, y + HUD_LINE_HEIGHT * 5),
     )
 
     _draw_text(

@@ -1,0 +1,222 @@
+"""Regression test: no visible popping/teleporting, no speed changes, no blocked bands."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import random
+import time
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import pygame
+
+from env.config import DT, SCREEN_HEIGHT, TRAFFIC_CAR_WIDTH, TRAFFIC_CAR_HEIGHT, TRUCK_WIDTH, TRUCK_HEIGHT
+from env.game_core import Simulation
+from env.road import Road
+from env.traffic import find_blocked_band, is_spawn_safe_predictive, is_spawn_safe_predictive_stepwise
+
+
+def visible(rect: pygame.Rect) -> bool:
+    return rect.bottom > 0 and rect.top < SCREEN_HEIGHT
+
+
+class StayAccel:
+    def action(self, step: int, info: dict, sim: Simulation) -> int:
+        return 5
+
+
+class LaneChange60:
+    def __init__(self) -> None:
+        self.dir = 0
+
+    def action(self, step: int, info: dict, sim: Simulation) -> int:
+        if step % 60 == 0:
+            self.dir = 2 if self.dir == 0 else 0
+        return self.dir * 3 + 2
+
+
+class StopGo:
+    def action(self, step: int, info: dict, sim: Simulation) -> int:
+        phase = (step // 120) % 3
+        return 5 if phase != 1 else 3
+
+
+POLICIES = {
+    "stay_accel": StayAccel,
+    "lane_change_60": LaneChange60,
+    "stop_go": StopGo,
+}
+
+
+def parse_args() -> argparse.Namespace:
+    p = argparse.ArgumentParser()
+    p.add_argument("--quick", action="store_true")
+    p.add_argument("--full", action="store_true")
+    p.add_argument("--steps", type=int, default=None)
+    p.add_argument("--seeds", type=int, default=None)
+    p.add_argument("--levels", nargs="+", default=["medium", "hard"])
+    p.add_argument("--policies", nargs="+", default=list(POLICIES.keys()))
+    return p.parse_args()
+
+
+def test_predictive_identical() -> None:
+    road = Road()
+    rng = random.Random(0)
+    mismatches = 0
+    t0 = time.perf_counter()
+    for i in range(3000):
+        n_existing = rng.randint(0, 6)
+        existing = []
+        for _ in range(n_existing):
+            lane = rng.randrange(3)
+            is_truck = rng.random() < 0.2
+            w = TRUCK_WIDTH if is_truck else TRAFFIC_CAR_WIDTH
+            h = TRUCK_HEIGHT if is_truck else TRAFFIC_CAR_HEIGHT
+            x = road.lane_center_x(lane)
+            y = rng.uniform(-300, 900)
+            v = rng.uniform(0, 220)
+            existing.append((lane, float(x), float(y), float(w), float(h), float(v)))
+        lane = rng.randrange(3)
+        is_truck = rng.random() < 0.2
+        w = TRUCK_WIDTH if is_truck else TRAFFIC_CAR_WIDTH
+        h = TRUCK_HEIGHT if is_truck else TRAFFIC_CAR_HEIGHT
+        x = road.lane_center_x(lane)
+        y = -h / 2.0 - 140.0
+        v = rng.uniform(40, 220)
+        cand = (lane, float(x), float(y), float(w), float(h), float(v))
+        min_gap = rng.choice([180.0, 200.0, 220.0])
+        band_h = rng.choice([180.0, 200.0, 220.0])
+        a = is_spawn_safe_predictive(road, cand, existing, min_gap, band_h)
+        b = is_spawn_safe_predictive_stepwise(road, cand, existing, min_gap, band_h)
+        if a != b:
+            mismatches += 1
+    elapsed = time.perf_counter() - t0
+    print(f"predictive_identical: mismatches={mismatches} elapsed={elapsed:.2f}s")
+    assert mismatches == 0
+
+
+def main() -> None:
+    args = parse_args()
+    if args.full:
+        steps = args.steps or 20000
+        seeds = args.seeds or 5
+    else:
+        # quick default
+        steps = args.steps or 3000
+        seeds = args.seeds or 2
+    levels = args.levels
+    policies = args.policies
+
+    t_test = time.perf_counter()
+    test_predictive_identical()
+
+    max_jump = 0.0
+    max_jump_info = None
+    total_spawn_rejections = 0
+    total_guard_fires = 0
+    tol = 1e-3
+
+    for level in levels:
+        for name in policies:
+            cls = POLICIES[name]
+            for seed in range(seeds):
+                case_t0 = time.perf_counter()
+                sim = Simulation(render_mode=None, seed=seed, level=level)
+                info = sim.reset(seed=seed)
+                pol = cls()
+                prev_speeds: dict[int, tuple[float, object]] = {}
+                for step in range(steps):
+                    traffic_before = {
+                        id(c): (c.y, c.speed, c.get_rect().copy(), c.lane)
+                        for c in sim.traffic.cars
+                    }
+                    obs_before = {
+                        id(o): (o.y, o.get_rect().copy(), o.lane)
+                        for o in sim.obstacle_manager.obstacles
+                    }
+
+                    action = pol.action(step, info, sim)
+                    info = sim.step(action)
+                    player_speed = float(info["speed"])
+
+                    current_ids = {id(c) for c in sim.traffic.cars}
+                    for cid in list(prev_speeds.keys()):
+                        if cid not in current_ids:
+                            del prev_speeds[cid]
+                    for c in sim.traffic.cars:
+                        cid = id(c)
+                        if cid in prev_speeds:
+                            prev_spd, prev_obj = prev_speeds[cid]
+                            if prev_obj is c:
+                                assert abs(c.speed - prev_spd) <= tol, (
+                                    f"Traffic speed changed: level={level} {name} seed={seed} step={step} "
+                                    f"before={prev_spd} after={c.speed}"
+                                )
+                        prev_speeds[cid] = (c.speed, c)
+                        if cid in traffic_before:
+                            y0, spd0, rect0, _lane = traffic_before[cid]
+                            expected_dy = (player_speed - spd0) * DT
+                            actual_dy = c.y - y0
+                            err = abs(actual_dy - expected_dy)
+                            if err > max_jump:
+                                max_jump = err
+                                max_jump_info = (level, name, seed, step, cid, err, expected_dy, actual_dy)
+                            if visible(rect0) or visible(c.get_rect()):
+                                assert err <= 0.5, (
+                                    f"Traffic pop/jump: level={level} {name} seed={seed} step={step} "
+                                    f"err={err} expected_dy={expected_dy} actual_dy={actual_dy}"
+                                )
+
+                    for o in sim.obstacle_manager.obstacles:
+                        oid = id(o)
+                        if oid in obs_before:
+                            y0, rect0, _lane = obs_before[oid]
+                            expected_dy = player_speed * DT
+                            actual_dy = o.y - y0
+                            err = abs(actual_dy - expected_dy)
+                            if err > max_jump:
+                                max_jump = err
+                                max_jump_info = (level, name, seed, step, oid, err, expected_dy, actual_dy)
+                            if visible(rect0) or visible(o.get_rect()):
+                                assert err <= 0.5, (
+                                    f"Obstacle pop/jump: level={level} {name} seed={seed} step={step} "
+                                    f"err={err} expected_dy={expected_dy} actual_dy={actual_dy}"
+                                )
+
+                    assert sim.visible_safe_path_removals == 0
+                    after_ids = {id(c) for c in sim.traffic.cars} | {id(o) for o in sim.obstacle_manager.obstacles}
+                    for cid, (_y0, _s0, rect0, _l) in traffic_before.items():
+                        if cid not in after_ids:
+                            assert not visible(rect0), f"Visible traffic disappeared: {level} {name} {seed} {step} {rect0}"
+                    for oid, (_y0, rect0, _l) in obs_before.items():
+                        if oid not in after_ids:
+                            assert not visible(rect0), f"Visible obstacle disappeared: {level} {name} {seed} {step} {rect0}"
+
+                    rects = sim.get_all_obstacle_rects()
+                    band = find_blocked_band(sim.road, rects, sim.level["safe_band_height"])
+                    assert band is None, (
+                        f"Blocked band: level={level} {name} seed={seed} step={step} band={band}"
+                    )
+
+                    if info["done"]:
+                        total_spawn_rejections += sim.traffic.spawn_rejections + sim.obstacle_manager.spawn_rejections
+                        total_guard_fires += sim.safe_path_removals
+                        sim.reset()
+                        prev_speeds.clear()
+
+                total_spawn_rejections += sim.traffic.spawn_rejections + sim.obstacle_manager.spawn_rejections
+                total_guard_fires += sim.safe_path_removals
+                elapsed = time.perf_counter() - case_t0
+                print(f"PASS {level} {name} seed={seed} steps={steps} elapsed={elapsed:.2f}s")
+                sim.close()
+
+    print(f"max_jump={max_jump} info={max_jump_info}")
+    print(f"total_spawn_rejections={total_spawn_rejections}")
+    print(f"total_guard_fires={total_guard_fires}")
+    print(f"total_elapsed={time.perf_counter()-t_test:.2f}s")
+
+
+if __name__ == "__main__":
+    main()

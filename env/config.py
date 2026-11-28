@@ -118,6 +118,11 @@ TRAFFIC_MIN_APPROACH_SPEED: float = 12.0
 # Shared spawning / safe-path settings.
 SPAWN_MAX_ATTEMPTS: int = 30
 SPAWN_RETRY_STEPS: int = 5
+# Predictive spawn safety horizon. At the slowest realistic player speed
+# (~40 px/s), an object needs ~ (SCREEN_HEIGHT + 2*SPAWN_MARGIN) / 40 / DT
+# ~= 1500 steps to cross the relevant region. 1800 steps (30s at 60Hz) gives
+# margin and keeps spawn-time checks independent of player speed.
+SPAWN_HORIZON_STEPS: int = 600
 SAFE_PATH_MAX_REMOVALS: int = 4
 
 # ---------------------------------------------------------------------------
