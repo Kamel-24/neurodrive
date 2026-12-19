@@ -15,7 +15,7 @@ N_ENVS = 4
 
 
 class ProgressLoggerCallback(BaseCallback):
-    """يسجّل متوسط المكافأة، متوسط الخطوات، ونسبة الحلقات الآمنة (بدون تصادم) في CSV."""
+    """Logs the mean reward, mean steps, and the share of safe (crash-free) episodes to a CSV."""
 
     def __init__(self, csv_path, log_every_episodes=10, verbose=1):
         super().__init__(verbose)
@@ -91,7 +91,7 @@ class ProgressLoggerCallback(BaseCallback):
 
 
 def plot_learning_curve(csv_path, out_png):
-    """يرسم منحنى التحسّن لـ Symmetric DQN ويحفظه كصورة."""
+    """Plots the Symmetric DQN learning curve and saves it as an image."""
     if not os.path.exists(csv_path):
         return
 
@@ -165,14 +165,14 @@ def main():
         learning_starts=10_000,
         batch_size=256,
         gamma=0.99,
-        # إصلاح مهم: مع 4 بيئات، train_freq=4 كان معناه تحديث واحد كل 16 عينة (بطيء جداً).
-        # دلوقتي تحديث واحد لكل خطوة (= كل 4 عينات) -> ~62 ألف تحديث بدل ~15 ألف.
+        # Important fix: with 4 environments, train_freq=4 meant one update per 16 samples (very slow).
+        # Now one update per step (= every 4 samples) -> ~62k updates instead of ~15k.
         train_freq=1,
         gradient_steps=1,
         target_update_interval=2000,
-        exploration_fraction=0.3,      # استكشاف أطول
+        exploration_fraction=0.3,      # longer exploration
         exploration_initial_eps=1.0,
-        exploration_final_eps=0.02,    # عشوائية أقل في آخر التدريب (تصادمات أقل أثناء التعلم)
+        exploration_final_eps=0.02,    # less randomness late in training (fewer crashes while learning)
         max_grad_norm=10,
         policy_kwargs=dict(net_arch=[128, 128]),
         verbose=0,

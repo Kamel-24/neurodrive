@@ -15,7 +15,7 @@ N_ENVS = 4
 
 
 class ProgressLoggerCallback(BaseCallback):
-    """يسجّل متوسط المكافأة، متوسط الخطوات، ونسبة الحلقات الآمنة (بدون تصادم) في CSV."""
+    """Logs the mean reward, mean steps, and the share of safe (crash-free) episodes to a CSV."""
 
     def __init__(self, csv_path, log_every_episodes=10, verbose=1):
         super().__init__(verbose)
@@ -23,7 +23,7 @@ class ProgressLoggerCallback(BaseCallback):
         self.log_every_episodes = log_every_episodes
         self.episode_rewards = []
         self.episode_lengths = []
-        self.episode_safe = []  # 1 لو انتهى بأمان (truncated)، 0 لو اصطدام (terminated)
+        self.episode_safe = []  # 1 if it ended safely (truncated), 0 if it crashed (terminated)
         self.episode_count = 0
 
         os.makedirs(os.path.dirname(self.csv_path), exist_ok=True)
@@ -91,7 +91,7 @@ class ProgressLoggerCallback(BaseCallback):
 
 
 def plot_learning_curve(csv_path, out_png):
-    """يرسم منحنى التحسّن ويحفظه كصورة للعرض."""
+    """Plots the learning curve and saves it as an image for presentation."""
     if not os.path.exists(csv_path):
         return
 
@@ -142,7 +142,7 @@ def main():
 
     train_env = DummyVecEnv([make_train_env for _ in range(N_ENVS)])
 
-    # بيئة التقييم
+    # Evaluation environment
     eval_env = Monitor(HighwayRLEnv(render_mode=None, max_steps=1000, show_sensors=False))
 
     csv_path = os.path.join("logs", f"training_progress_{VERSION}.csv")
@@ -153,7 +153,7 @@ def main():
         eval_env,
         best_model_save_path=os.path.join("models", f"best_model_{VERSION}"),
         log_path=os.path.join("logs", f"eval_{VERSION}"),
-        eval_freq=max(10_000 // N_ENVS, 1),  # كل ~10k خطوة فعلية
+        eval_freq=max(10_000 // N_ENVS, 1),  # every ~10k actual steps
         n_eval_episodes=10,
         deterministic=True,
         render=False,
@@ -163,7 +163,7 @@ def main():
         policy=SymmetricActorCriticPolicy,
         env=train_env,
         learning_rate=3e-4,
-        n_steps=1024,          # x 4 بيئات = 4096 خطوة في كل تحديث
+        n_steps=1024,          # x 4 environments = 4096 steps per update
         batch_size=256,
         n_epochs=10,
         gamma=0.99,

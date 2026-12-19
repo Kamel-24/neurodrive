@@ -28,22 +28,22 @@ from stage1_highway import (
     draw_rounded_car,
 )
 
-# زوايا الحساسات متماثلة تماماً (يمين = شمال) - 7 حساسات
+# Sensor angles are perfectly symmetric (right = left) - 7 sensors
 SENSOR_ANGLES = [-75.0, -50.0, -25.0, 0.0, 25.0, 50.0, 75.0]
 NUM_SENSORS = len(SENSOR_ANGLES)
-# ترتيب الـ Observation:
-# [7 حساسات أمامية] + [مسافة جانبية شمال] + [مسافة جانبية يمين] + [x_offset] + [vx] + [speed]
+# Observation layout:
+# [7 front sensors] + [left side distance] + [right side distance] + [x_offset] + [vx] + [speed]
 IDX_SIDE_L = NUM_SENSORS
 IDX_SIDE_R = NUM_SENSORS + 1
 IDX_X = NUM_SENSORS + 2
 IDX_VX = NUM_SENSORS + 3
 IDX_SPEED = NUM_SENSORS + 4
 OBS_DIM = NUM_SENSORS + 5
-SIDE_RANGE = 90.0  # أقصى مسافة جانبية بنقيسها (بكسل)
+SIDE_RANGE = 90.0  # max side distance we measure (pixels)
 MAX_VX = 5.2
-MIN_SPEED = 4.0      # أقل سرعة مسموحة (كان 2.5 والعربية كانت بتبطّأ عشان تهرب)
-MAX_SPEED = 6.5      # كانت 7.5: السرعة العالية بتقلّل وقت رد الفعل وده سبب التصادمات
-SPAWN_DISTANCE = 280.0  # العوائق بتتولّد حسب المسافة المقطوعة مش الزمن
+MIN_SPEED = 4.0      # minimum allowed speed (was 2.5, and the car kept slowing down to dodge obstacles)
+MAX_SPEED = 6.5      # was 7.5: high speed reduces reaction time, which caused the collisions
+SPAWN_DISTANCE = 280.0  # obstacles spawn based on distance traveled, not time
 
 
 class HighwayRLEnv(gym.Env):
@@ -56,10 +56,10 @@ class HighwayRLEnv(gym.Env):
         self.show_sensors = show_sensors
 
         self.sensor_angles = SENSOR_ANGLES
-        self.sensor_max_range = 300.0  # مدى أطول = رؤية أبكر للعوائق
+        self.sensor_max_range = 300.0  # longer range = earlier sight of obstacles
 
         obs_dim = OBS_DIM
-        # x_offset و vx في المدى [-1, 1] (موقّعين) عشان الاتجاه يبقى واضح للشبكة
+        # x_offset and vx are in the range [-1, 1] (signed) so the direction is clear to the network
         low = np.array([0.0] * (NUM_SENSORS + 2) + [-1.0, -1.0, 0.0], dtype=np.float32)
         high = np.ones(obs_dim, dtype=np.float32)
         self.observation_space = spaces.Box(low=low, high=high, dtype=np.float32)
@@ -140,7 +140,7 @@ class HighwayRLEnv(gym.Env):
 
                 for obs in self.obstacles:
                     r = obs["rect"]
-                    # حدود مغلقة (<=) عشان الحساس يبقى متماثل يمين/شمال تماماً
+                    # Closed bounds (<=) so the sensor is perfectly symmetric left/right
                     if r.left <= px <= r.right and r.top <= py <= r.bottom:
                         hit_something = True
                         break
@@ -157,14 +157,14 @@ class HighwayRLEnv(gym.Env):
 
     def _compute_side_clearance(self):
         """
-        المسافة الجانبية (شمال/يمين) بين العربية وأقرب عائق جنبها أو الحيطة.
-        الحساسات الأمامية مش بتشوف العربيات اللي بتعدّي جنبك (blind spot)، وده كان
-        سبب التصادمات الجانبية لما العربية تلف ناحية عربية جنبها.
+        Side clearance (left/right) between the car and the nearest obstacle beside it, or the wall.
+        The front sensors can't see cars passing beside you (blind spot), and this was
+        the cause of side collisions when the car steered toward a car beside it.
         """
         p = self.player_rect
         left = float(p.left - ROAD_LEFT)
         right = float(ROAD_RIGHT - p.right)
-        top_y = p.top - 25     # نبص شوية قدّام عشان نتوقع الحركة
+        top_y = p.top - 25     # look a little ahead to anticipate movement
         bottom_y = p.bottom + 10
         for ob in self.obstacles:
             r = ob["rect"]
@@ -187,9 +187,9 @@ class HighwayRLEnv(gym.Env):
         sensors = self._compute_sensors()
         side_l, side_r = self._compute_side_clearance()
 
-        # إصلاح الانحياز: الموضع بقى موقّع ومتمركز على منتصف الطريق (0 = المنتصف،
-        # -1 = لاصق في الشمال، +1 = لاصق في اليمين). قبل كده الجزء الشمال كان بيتقصّ (clip)
-        # فالسيارة كانت "عمياء" ناحية الشمال بينما اليمين واضح.
+        # Bias fix: the position is now signed and centered on the middle of the road (0 = center,
+        # -1 = touching the left edge, +1 = touching the right edge). Previously the left part was clipped,
+        # so the car was "blind" on the left side while the right side was clear.
         road_center = (ROAD_LEFT + ROAD_RIGHT) / 2.0
         half_range = (ROAD_WIDTH - CAR_W) / 2.0
         x_offset = np.clip((self.player_rect.centerx - road_center) / half_range, -1.0, 1.0)
@@ -206,7 +206,7 @@ class HighwayRLEnv(gym.Env):
             random.seed(seed)
             np.random.seed(seed)
 
-        # البداية دائماً في الحارة الوسطى (1)
+        # Always start in the middle lane (1)
         start_x = int(self._lane_center_x(1) - CAR_W // 2)
         start_y = HEIGHT - CAR_H - 90
         self.player_rect = pygame.Rect(start_x, start_y, CAR_W, CAR_H)
@@ -264,15 +264,15 @@ class HighwayRLEnv(gym.Env):
         if steer == 0.0 and abs(self.vx) < 0.08:
             self.vx = 0.0
 
-        # إصلاح: int(round()) كان بيخلي الحركة البطيئة تضيع؛ نستخدم تراكم كسري
-        # بشكل متماثل لليمين والشمال
+        # Fix: int(round()) made slow movements get lost; we use fractional accumulation
+        # applied symmetrically to the left and right
         self._x_float += self.vx
         self.player_rect.x = int(math.floor(self._x_float + 0.5))
 
         self.scroll_offset = (self.scroll_offset + self.speed) % 60
         self.score += self.speed * 0.05
 
-        # مكافأة التقدّم: متناسبة مع السرعة (البطء بقى يكلّف مكافأة)
+        # Progress reward: proportional to speed (slowness now costs reward)
         reward += 0.07 + 0.03 * (self.speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)
 
         if self.player_rect.left <= ROAD_LEFT + 4 or self.player_rect.right >= ROAD_RIGHT - 4:
@@ -281,7 +281,7 @@ class HighwayRLEnv(gym.Env):
             self.crash_timer = 0
             reward = -25.0
 
-        # التوليد بالمسافة: لو العربية بطّأت، العوائق ما بتزيدش (منع الازدحام)
+        # Spawn by distance: if the car slows down, obstacles don't increase (prevents crowding)
         self.spawn_timer += self.speed
         if self.spawn_timer >= SPAWN_DISTANCE:
             self.spawn_timer = 0.0
@@ -323,21 +323,21 @@ class HighwayRLEnv(gym.Env):
             if min_sensor < 0.25:
                 reward -= 0.3 * (0.25 - min_sensor)
 
-            # مكافأة صغيرة لو الطريق قدّامها مفتوح (الحساس الأوسط)
+            # Small reward when the road ahead is open (the middle sensor)
             front = float(sensors[NUM_SENSORS // 2])
             reward += 0.03 * front
 
-            # عقوبة لو فيه عربية قريبة جداً من الجنب (منع التصادم الجانبي)
+            # Penalty when a car is very close on the side (prevents side collisions)
             min_side = min(float(obs[IDX_SIDE_L]), float(obs[IDX_SIDE_R]))
             if min_side < 0.2:
                 reward -= 0.12 * (0.2 - min_side) / 0.2
 
-            # عقوبة السرعة العالية وفيه عائق قريب قدّام: بتعلّم الفرملة قبل الخطر
+            # Penalty for high speed with a close obstacle ahead: teaches braking before danger
             speed_frac = (self.speed - MIN_SPEED) / (MAX_SPEED - MIN_SPEED)
             if front < 0.6:
                 reward -= 0.2 * speed_frac * (0.6 - front) / 0.6
 
-            # عقوبة صغيرة جداً على التوجيه المستمر عشان نمنع الانجراف لناحية واحدة
+            # Very small penalty on continuous steering to prevent drifting toward one side
             if steer != 0.0:
                 reward -= 0.004
 

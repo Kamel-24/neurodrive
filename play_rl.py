@@ -3,11 +3,11 @@ from stable_baselines3 import PPO
 
 from highway_env import HighwayRLEnv
 from stage1_highway import LANE_WIDTH, ROAD_LEFT
-import symmetric_policy  # noqa: F401  (لازم يتعمل import عشان تحميل الموديل)
+import symmetric_policy  # noqa: F401  (the import is required so the model can be loaded)
 
 
 def resolve_model_path():
-    # ملاحظة: الموديلات القديمة (v1-v9) مش متوافقة مع الـ Observation الجديد (12 قيمة)
+    # Note: the old models (v1-v9) are not compatible with the new Observation (12 values)
     candidates = [
         os.path.join("models", "best_model_v10", "best_model.zip"),
         os.path.join("models", "ppo_neurodrive_v10.zip"),

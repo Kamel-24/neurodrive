@@ -6,7 +6,7 @@ from symmetric_policy import mirror_obs, _SWAP
 
 class SymmetricQNetwork(QNetwork):
     """
-    Q-Network متماثلة بالتصميم:
+    Q-Network that is symmetric by design:
     Q(obs) = 0.5 * ( Q_raw(obs) + swap_LR( Q_raw(mirror_obs(obs)) ) )
     """
 
@@ -22,7 +22,7 @@ class SymmetricQNetwork(QNetwork):
 
 
 class SymmetricDQNPolicy(DQNPolicy):
-    """سياسة DQN متماثلة يمين <-> شمال لضمان مقارنة عادلة مع PPO (v10)."""
+    """DQN policy that is left <-> right symmetric, to ensure a fair comparison with PPO (v10)."""
 
     def make_q_net(self) -> QNetwork:
         net_args = self._update_features_extractor(

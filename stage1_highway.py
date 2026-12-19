@@ -1,7 +1,7 @@
 import random
 import pygame
 
-# 1. إعدادات النافذة والألوان
+# 1. Window settings and colors
 WIDTH, HEIGHT = 540, 820
 FPS = 60
 
@@ -10,16 +10,16 @@ ROAD_COLOR = (44, 48, 56)
 LANE_LINE_COLOR = (235, 238, 242)
 EDGE_LINE_COLOR = (180, 188, 198)
 
-AGENT_COLOR = (235, 64, 68)       # أحمر (سيارة الـ RL)
+AGENT_COLOR = (235, 64, 68)       # red (the RL agent's car)
 AGENT_GLASS = (28, 32, 38)
 
-OBSTACLE_COLOR = (255, 148, 54)   # برتقالي (سيارات أخرى)
+OBSTACLE_COLOR = (255, 148, 54)   # orange (other cars)
 OBSTACLE_GLASS = (28, 32, 38)
 
-CONE_COLOR = (255, 120, 20)       # قمع طريق
+CONE_COLOR = (255, 120, 20)       # road cone
 CONE_STRIPE = (245, 245, 245)
 
-# 2. أبعاد الطريق (3 حارات)
+# 2. Road dimensions (3 lanes)
 ROAD_WIDTH = 330
 ROAD_LEFT = (WIDTH - ROAD_WIDTH) // 2
 ROAD_RIGHT = ROAD_LEFT + ROAD_WIDTH
@@ -97,7 +97,7 @@ class HighwaySim:
 
         rect = pygame.Rect(x, y, w, h)
 
-        # منع التداخل مع أي عائق في نفس الحارة أو قريب جداً منه
+        # Prevent overlap with any obstacle in the same lane or very close to it
         for obs in self.obstacles:
             same_lane = abs(obs["rect"].centerx - rect.centerx) < (LANE_WIDTH * 0.6)
             if same_lane and obs["rect"].colliderect(rect.inflate(10, 280)):
@@ -141,7 +141,7 @@ class HighwaySim:
             self.spawn_timer = 0
             self.spawn_obstacle()
 
-        # ترتيب العوائق من الأسفل للأعلى ومنع لحاق عائق بآخر في نفس الحارة
+        # Sort obstacles from bottom to top and stop one obstacle from catching up to another in the same lane
         self.obstacles.sort(key=lambda o: o["rect"].bottom, reverse=True)
         min_gap = 32
 

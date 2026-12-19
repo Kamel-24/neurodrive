@@ -3,7 +3,7 @@ from stable_baselines3 import DQN
 
 from highway_env import HighwayRLEnv
 from stage1_highway import LANE_WIDTH, ROAD_LEFT
-import symmetric_dqn_policy  # noqa: F401  (لازم يتعمل import عشان تحميل الموديل المتماثل)
+import symmetric_dqn_policy  # noqa: F401  (the import is required so the symmetric model can be loaded)
 
 
 def resolve_model_path():

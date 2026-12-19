@@ -3,13 +3,13 @@ from stable_baselines3.common.policies import ActorCriticPolicy
 
 from highway_env import NUM_SENSORS, IDX_SIDE_L, IDX_SIDE_R, IDX_X, IDX_VX
 
-# أكشن: 0 nothing | 1 left | 2 right | 3 faster | 4 slower
-# في العالم المقلوب: left <-> right فقط
+# Actions: 0 nothing | 1 left | 2 right | 3 faster | 4 slower
+# In the mirrored world: only left <-> right
 _SWAP = [0, 2, 1, 3, 4]
 
 
 def mirror_obs(obs):
-    """يقلب الـ observation يمين <-> شمال (الحساسات + المسافات الجانبية + الموضع + السرعة الجانبية)."""
+    """Mirrors the observation left <-> right (sensors + side distances + position + lateral velocity)."""
     o = obs.clone()
     o[:, :NUM_SENSORS] = th.flip(obs[:, :NUM_SENSORS], dims=[1])
     o[:, IDX_SIDE_L] = obs[:, IDX_SIDE_R]
@@ -21,8 +21,8 @@ def mirror_obs(obs):
 
 class SymmetricActorCriticPolicy(ActorCriticPolicy):
     """
-    Policy متماثلة بالتصميم: قرار الشمال في موقف معيّن = قرار اليمين في الموقف المقلوب.
-    بنحسب الـ logits للموقف الأصلي والمقلوب ونحسب المتوسط، فمستحيل تتعلم تفضيل لناحية.
+    A policy that is symmetric by design: the left decision in a given situation = the right decision in the mirrored situation.
+    We compute the logits for the original and the mirrored situation and average them, so it can't learn a preference for either side.
     """
 
     def _raw(self, obs):

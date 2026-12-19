@@ -6,12 +6,12 @@ import numpy as np
 from stable_baselines3 import PPO, DQN
 
 from highway_env import HighwayRLEnv
-import symmetric_policy       # noqa: F401  (لازم للتحميل)
+import symmetric_policy       # noqa: F401  (required for loading)
 import symmetric_dqn_policy   # noqa: F401
 
 N_EPISODES = 30
-MAX_STEPS = 3000          # حد أقصى لكل حلقة (عشان التقييم ما يطولش)
-SEED0 = 1000              # نفس الـ seeds للموديلين
+MAX_STEPS = 3000          # max steps per episode (so evaluation doesn't take too long)
+SEED0 = 1000              # same seeds for both models
 
 MODELS = [
     ("PPO (v10)", PPO, os.path.join("models", "best_model_v10", "best_model.zip")),
@@ -61,7 +61,7 @@ def evaluate(name, algo, path):
 
 
 def plot_comparison(results, out_png):
-    """يرسم مقارنة PPO vs DQN في صورة واحدة (4 رسومات)."""
+    """Draws the PPO vs DQN comparison in a single image (4 charts)."""
     names = [r["model"] for r in results]
     colors = ["#1f77b4", "#ff7f0e", "#2ca02c", "#9467bd"][: len(names)]
     x = np.arange(len(names))
@@ -73,7 +73,7 @@ def plot_comparison(results, out_png):
         fontweight="bold",
     )
 
-    # 1) متوسط ووسيط الخطوات
+    # 1) Mean and median steps
     ax = axes[0, 0]
     w = 0.38
     means = [r["mean_steps"] for r in results]
@@ -89,7 +89,7 @@ def plot_comparison(results, out_png):
     ax.legend(loc="upper right", ncol=2)
     ax.grid(True, axis="y", linestyle="--", alpha=0.4)
 
-    # 2) نسبة التصادم مقابل إتمام الحلقة
+    # 2) Crash rate vs. completed episodes
     ax = axes[0, 1]
     crash = [r["crash_rate_pct"] for r in results]
     full = [r["survived_full_pct"] for r in results]
@@ -104,7 +104,7 @@ def plot_comparison(results, out_png):
     ax.legend()
     ax.grid(True, axis="y", linestyle="--", alpha=0.4)
 
-    # 3) متوسط السرعة
+    # 3) Average speed
     ax = axes[1, 0]
     speeds = [r["avg_speed"] for r in results]
     bars = ax.bar(x, speeds, 0.5, color=colors)
@@ -115,7 +115,7 @@ def plot_comparison(results, out_png):
     ax.set_title("Average speed (max = 6.5)")
     ax.grid(True, axis="y", linestyle="--", alpha=0.4)
 
-    # 4) توازن الشمال واليمين
+    # 4) Left/right balance
     ax = axes[1, 1]
     lefts = [r["left_actions"] for r in results]
     rights = [r["right_actions"] for r in results]
@@ -161,7 +161,7 @@ def main():
 
     os.makedirs("logs", exist_ok=True)
 
-    # الرسمة الأول (عشان تتحفظ حتى لو الـ CSV مفتوح في Excel)
+    # Save the chart first (so it's saved even if the CSV is open in Excel)
     try:
         plot_comparison(results, os.path.join("logs", "compare_ppo_vs_dqn.png"))
     except PermissionError:
@@ -172,7 +172,7 @@ def main():
     try:
         f = open(out, "w", newline="", encoding="utf-8")
     except PermissionError:
-        # الملف غالباً مفتوح في Excel: نحفظ باسم بديل بدل ما البرنامج يقع
+        # The file is probably open in Excel: save under an alternate name instead of crashing
         out = os.path.join("logs", f"compare_ppo_vs_dqn_{int(time.time())}.csv")
         print(f"[تنبيه] الملف الأصلي مفتوح في برنامج تاني، هتم الحفظ في: {out}")
         f = open(out, "w", newline="", encoding="utf-8")
